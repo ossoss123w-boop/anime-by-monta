@@ -252,4 +252,88 @@ export function upsertBoundedCacheMap<T>(
     return false;
   }
 }
+export const DEFAULT_ARABIC_WORKER_URL =
+  'https://scaraperdewitanime.ossoss123w.workers.dev';
 
+export interface ArabicWorkerItem {
+  title?: string;
+  url: string;
+  poster?: string;
+}
+
+export interface ArabicWorkerResult {
+  ok: boolean;
+  items: ArabicWorkerItem[];
+  count: number;
+  emptyFromSource: boolean;
+  error?: string;
+}
+
+/**
+ * Fetches latest or search results from the Arabic Cloudflare Worker
+ * without blocking or throwing on empty [] responses.
+ */
+export async function fetchArabicWorker(
+  workerBaseUrl: string,
+  options: { query?: string; timeoutMs?: number } = {}
+): Promise<ArabicWorkerResult> {
+  const base = (workerBaseUrl || DEFAULT_ARABIC_WORKER_URL).replace(/\/+$/, '');
+  const q = (options.query || '').trim();
+  const timeoutMs = options.timeoutMs || 7000;
+  const endpoint = q
+    ? `${base}/search?q=${encodeURIComponent(q)}`
+    : `${base}/latest`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        items: [],
+        count: 0,
+        emptyFromSource: true,
+        error: `HTTP ${res.status}`,
+      };
+    }
+
+    const data = await res.json();
+    const rawItems = Array.isArray(data?.items)
+      ? data.items
+      : Array.isArray(data)
+        ? data
+        : [];
+
+    const items: ArabicWorkerItem[] = rawItems
+      .filter((it: any) => it && typeof it.url === 'string' && it.url.trim())
+      .map((it: any) => ({
+        title: typeof it.title === 'string' && it.title.trim() ? it.title.trim() : 'Sin título',
+        url: it.url.trim(),
+        poster: typeof it.poster === 'string' ? it.poster.trim() : '',
+      }));
+
+    return {
+      ok: true,
+      items,
+      count: items.length,
+      emptyFromSource: items.length === 0,
+    };
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      items: [],
+      count: 0,
+      emptyFromSource: true,
+      error: isAbort ? 'Tiempo de espera agotado' : err?.message || 'Error de red',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
