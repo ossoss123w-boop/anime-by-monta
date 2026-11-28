@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de cuenta de usuario en BY_MONTA sin PII sensible expuesta.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "ID único de Firebase Auth del usuario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nombre visible del usuario.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "URL del avatar de perfil.",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización establecida por el servidor."
+        }
+      },
+      "required": ["uid", "displayName", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "FavoriteAnime": {
+      "title": "FavoriteAnime",
+      "description": "Anime marcado como favorito/preferido por un usuario.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Propietario del registro.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Slug canónico del anime en AnimeAV1.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "description": "Título del anime.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "cover": {
+          "type": "string",
+          "description": "URL de portada del anime.",
+          "maxLength": 600
+        },
+        "type": {
+          "type": "string",
+          "description": "Tipo de anime (TV Anime, Película, etc.).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización establecida por el servidor."
+        }
+      },
+      "required": ["uid", "slug", "title", "cover", "type", "createdAt", "updatedAt"]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Registro de historial de visualización y último episodio visto.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Propietario del registro.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Slug canónico del anime en AnimeAV1.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "description": "Título del anime.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "cover": {
+          "type": "string",
+          "description": "URL de portada del anime.",
+          "maxLength": 600
+        },
+        "episode": {
+          "type": "integer",
+          "description": "Número del último episodio visto."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por el servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de última actualización establecida por el servidor."
+        }
+      },
+      "required": ["uid", "slug", "title", "cover", "episode", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil del usuario autenticado (documento padre para Master Gate)."
+    },
+    "/users/{userId}/favorites/{favId}": {
+      "schema": { "$ref": "#/entities/FavoriteAnime" },
+      "description": "Subcolección privada de animes favoritos del usuario."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/HistoryEntry" },
+      "description": "Subcolección privada del historial de episodios vistos del usuario."
+    }
+  }
+}

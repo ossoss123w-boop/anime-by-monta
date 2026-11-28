@@ -1,0 +1,6 @@
+{
+  "name": "KuroStream",
+  "description": "Catálogo de anime en español, detalles de episodios, reproductor HTML5 con subtítulos ES/AR y salas Watch2Together impulsado por AnimeAV1 API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
