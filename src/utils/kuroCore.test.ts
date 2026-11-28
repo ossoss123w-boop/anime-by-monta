@@ -9,6 +9,10 @@ import {
   srtToVtt,
   filterSubtitlesEsAr,
   buildFilterRequest,
+  buildCatalogByUrlEndpoint,
+  readSwrCache,
+  writeSwrCache,
+  upsertBoundedCacheMap,
 } from './kuroCore';
 
 test('extractAnimeSlug strips episode suffix from latest-episodes items', () => {
@@ -93,7 +97,7 @@ test('filterSubtitlesEsAr isolates spa and ara tracks', () => {
   assert.equal(res.all.length, 2);
 });
 
-test('buildFilterRequest formats order, page, and filter arrays', () => {
+test('buildFilterRequest and buildCatalogByUrlEndpoint construct consistent filter queries', () => {
   const req = buildFilterRequest({
     types: ['tv-anime'],
     genres: ['accion', 'isekai'],
@@ -107,4 +111,37 @@ test('buildFilterRequest formats order, page, and filter arrays', () => {
     genres: ['accion', 'isekai'],
     statuses: ['emision'],
   });
+
+  const byUrl = buildCatalogByUrlEndpoint({
+    types: ['tv-anime'],
+    genres: ['accion'],
+    statuses: [],
+    order: 'popular',
+    page: 1,
+  });
+  assert.ok(byUrl.startsWith('/api/search/by-url?url='));
+  const decoded = decodeURIComponent(byUrl.split('url=')[1]);
+  assert.equal(decoded, 'https://animeav1.com/catalogo?category=tv-anime&genre=accion&order=popular&page=1');
 });
+
+test('SWR cache helpers store, read within TTL, expire cleanly, and cap LRU entries', () => {
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+
+  assert.equal(writeSwrCache(storage, 'latest', [{ title: 'Bleach' }], 1000), true);
+  assert.deepEqual(readSwrCache(storage, 'latest', 5000, 3000), [{ title: 'Bleach' }]);
+  assert.equal(readSwrCache(storage, 'latest', 1000, 3000), null);
+
+  mem.set('broken', '{not-json');
+  assert.equal(readSwrCache(storage, 'broken', 5000, 3000), null);
+
+  upsertBoundedCacheMap(storage, 'anime_map', 'a', { id: 1 }, 2, 100);
+  upsertBoundedCacheMap(storage, 'anime_map', 'b', { id: 2 }, 2, 200);
+  upsertBoundedCacheMap(storage, 'anime_map', 'c', { id: 3 }, 2, 300);
+  const saved = JSON.parse(mem.get('anime_map') || '{}');
+  assert.deepEqual(Object.keys(saved).sort(), ['b', 'c']);
+});
+

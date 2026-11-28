@@ -173,3 +173,83 @@ export function buildFilterRequest(input: FilterInput): {
     },
   };
 }
+
+export function buildCatalogByUrlEndpoint(input: FilterInput): string {
+  const params = new URLSearchParams();
+  (input.types || []).forEach((t) => params.append('category', t));
+  (input.genres || []).forEach((g) => params.append('genre', g));
+  (input.statuses || []).forEach((s) => params.append('status', s));
+  params.set('order', input.order || 'default');
+  params.set('page', String(Math.max(1, Number(input.page) || 1)));
+  const targetUrl = `https://animeav1.com/catalogo?${params.toString()}`;
+  return `/api/search/by-url?url=${encodeURIComponent(targetUrl)}`;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export interface SwrEnvelope<T> {
+  ts: number;
+  data: T;
+}
+
+export function readSwrCache<T>(
+  storage: StorageLike | null | undefined,
+  key: string,
+  maxAgeMs: number,
+  nowMs = Date.now()
+): T | null {
+  if (!storage || !key) return null;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SwrEnvelope<T>>;
+    if (!parsed || typeof parsed.ts !== 'number' || !('data' in parsed)) return null;
+    if (maxAgeMs > 0 && nowMs - parsed.ts > maxAgeMs) return null;
+    return parsed.data as T;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSwrCache<T>(
+  storage: StorageLike | null | undefined,
+  key: string,
+  data: T,
+  nowMs = Date.now()
+): boolean {
+  if (!storage || !key) return false;
+  try {
+    const envelope: SwrEnvelope<T> = { ts: nowMs, data };
+    storage.setItem(key, JSON.stringify(envelope));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function upsertBoundedCacheMap<T>(
+  storage: StorageLike | null | undefined,
+  key: string,
+  entryKey: string,
+  value: T,
+  maxEntries = 15,
+  nowMs = Date.now()
+): boolean {
+  if (!storage || !key || !entryKey) return false;
+  try {
+    const raw = storage.getItem(key);
+    const map: Record<string, SwrEnvelope<T>> = raw ? JSON.parse(raw) || {} : {};
+    map[entryKey] = { ts: nowMs, data: value };
+    const sorted = Object.entries(map)
+      .sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0))
+      .slice(0, Math.max(1, maxEntries));
+    storage.setItem(key, JSON.stringify(Object.fromEntries(sorted)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+

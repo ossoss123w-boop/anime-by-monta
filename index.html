@@ -12,6 +12,9 @@
   <link rel="icon" type="image/png" href="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://kuro-proxy.ossoss123w.workers.dev" crossorigin />
+  <link rel="preconnect" href="https://animeav1.ahmedrangel.com" crossorigin />
+  <link rel="preconnect" href="https://cdn.animeav1.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
@@ -1634,16 +1637,23 @@
        1. CONFIGURACIÓN CENTRALIZADA DE API Y PROXY
        ========================================================================= */
     const CONFIG = {
-      // Base URL principal de tu API en Vercel (cámbiala aquí fácilmente)
-      apiUrl: 'https://animeav1-api-nu.vercel.app',
-      // URL de respaldo automática si la principal no responde o devuelve 404 de despliegue
-      fallbackApiUrl: 'https://animeav1.ahmedrangel.com',
-      // Proxy CORS opcional/fallback (también usado para OpenSubtitles y streams)
+      // Base URL principal activa de AnimeAV1 API
+      apiUrl: 'https://animeav1.ahmedrangel.com',
+      // URL de respaldo opcional si se configura otra instancia
+      fallbackApiUrl: '',
+      // Proxy Cloudflare Workers con caché edge (acelera GETs y actúa como fallback CORS/ISP)
       proxyUrl: 'https://kuro-proxy.ossoss123w.workers.dev',
       // API Key opcional: si se configura en el futuro se enviará en headers; si está vacía no bloquea nada
       apiKey: '',
       storageKey: 'bymonta_av1_history_v1',
       favoritesKey: 'bymonta_av1_favorites_v1',
+      cacheKeys: {
+        latest: 'bymonta_cache_latest_v1',
+        popular: 'bymonta_cache_popular_v1',
+        animeMap: 'bymonta_cache_anime_v1',
+        preferImageProxy: 'bymonta_prefer_img_proxy_v1'
+      },
+      cacheMaxAgeMs: 12 * 60 * 60 * 1000,
       timeoutMs: 5500
     };
 
@@ -1718,8 +1728,11 @@
       resolvedBaseUrl: null,
       deadBases: new Set(),
       resolvingBasePromise: null,
-      useByUrlForFilters: false,
-      preferImageProxy: false,
+      useByUrlForFilters: true,
+      preferImageProxy: (() => {
+        try { return sessionStorage.getItem('bymonta_prefer_img_proxy_v1') === '1'; } catch { return false; }
+      })(),
+      animeMemoryCache: new Map(),
       activeLoadId: 0,
       overlayTimer: null,
       peer: null,
@@ -1817,58 +1830,65 @@
       }
     }
 
-    async function tryFetchJson(targetUrl, options = {}) {
-      // 1) Intento directo
-      try {
-        const directRes = await fetchWithTimeout(targetUrl, options);
-        const contentType = directRes.headers.get('content-type') || '';
-        if (directRes.ok && contentType.includes('application/json')) {
-          return await directRes.json();
-        }
-        // Si es 404/400 JSON válido de la propia API, no es error de CORS, lo devolvemos
-        if (contentType.includes('application/json')) {
-          const errJson = await directRes.json();
-          const err = new Error(errJson.message || `HTTP ${directRes.status}`);
-          err.status = directRes.status;
-          err.isApiJsonError = true;
-          throw err;
-        }
-        // Respuesta no-JSON (ej. Vercel 404 deployment not found)
-        const err = new Error(`Respuesta no válida (${directRes.status})`);
-        err.status = directRes.status;
+    async function fetchJsonOnce(url, options = {}) {
+      const res = await fetchWithTimeout(url, options);
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        return await res.json();
+      }
+      if (ct.includes('application/json')) {
+        const errJson = await res.json();
+        const err = new Error(errJson.message || `HTTP ${res.status}`);
+        err.status = res.status;
+        err.isApiJsonError = true;
         throw err;
+      }
+      const err = new Error(`Respuesta no válida (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+
+    async function tryFetchJson(targetUrl, options = {}) {
+      const method = (options.method || 'GET').toUpperCase();
+      const canUseProxy = Boolean(CONFIG.proxyUrl);
+
+      // En GET usamos primero el Worker edge-cached (responde ~100ms si está en caché) y si falla vamos directo
+      if (method === 'GET' && canUseProxy) {
+        try {
+          return await fetchJsonOnce(buildProxyUrl(targetUrl), options);
+        } catch (proxyErr) {
+          if (proxyErr.isApiJsonError) throw proxyErr;
+          return await fetchJsonOnce(targetUrl, options);
+        }
+      }
+
+      try {
+        return await fetchJsonOnce(targetUrl, options);
       } catch (directErr) {
         if (directErr.isApiJsonError) throw directErr;
-
-        // 2) Fallback automático por proxy CORS si falló red/CORS
-        if (CONFIG.proxyUrl) {
-          const proxiedUrl = buildProxyUrl(targetUrl);
-          const proxyRes = await fetchWithTimeout(proxiedUrl, options);
-          const ct = proxyRes.headers.get('content-type') || '';
-          if (proxyRes.ok && ct.includes('application/json')) {
-            return await proxyRes.json();
-          }
-          if (ct.includes('application/json')) {
-            const errJson = await proxyRes.json();
-            const err = new Error(errJson.message || `Proxy HTTP ${proxyRes.status}`);
-            err.status = proxyRes.status;
-            err.isApiJsonError = true;
-            throw err;
-          }
+        if (canUseProxy) {
+          return await fetchJsonOnce(buildProxyUrl(targetUrl), options);
         }
         throw directErr;
       }
     }
 
+    function getApiCandidates() {
+      return [CONFIG.apiUrl, CONFIG.fallbackApiUrl]
+        .map(u => (u || '').replace(/\/+$/, ''))
+        .filter((u, idx, arr) => u && arr.indexOf(u) === idx && !state.deadBases.has(u));
+    }
+
     async function resolveHealthyBase() {
       if (state.resolvedBaseUrl) return state.resolvedBaseUrl;
+      const candidates = getApiCandidates();
+      if (candidates.length <= 1) {
+        state.resolvedBaseUrl = candidates[0] || CONFIG.apiUrl;
+        return state.resolvedBaseUrl;
+      }
       if (state.resolvingBasePromise) return state.resolvingBasePromise;
 
       state.resolvingBasePromise = (async () => {
-        const candidates = [CONFIG.apiUrl, CONFIG.fallbackApiUrl]
-          .map(u => (u || '').replace(/\/+$/, ''))
-          .filter((u, idx, arr) => u && arr.indexOf(u) === idx && !state.deadBases.has(u));
-
         for (const base of candidates) {
           try {
             const json = await tryFetchJson(`${base}/api/list/latest-episodes`, {
@@ -1884,7 +1904,7 @@
             state.deadBases.add(base);
           }
         }
-        return candidates[0] || CONFIG.fallbackApiUrl;
+        return candidates[0] || CONFIG.apiUrl;
       })();
 
       try {
@@ -1904,16 +1924,13 @@
         return cached;
       }
 
-      const candidates = [CONFIG.apiUrl, CONFIG.fallbackApiUrl]
-        .map(u => (u || '').replace(/\/+$/, ''))
-        .filter((u, idx, arr) => u && arr.indexOf(u) === idx && !state.deadBases.has(u));
-
+      const candidates = getApiCandidates();
       const baseUrls = state.resolvedBaseUrl
         ? [state.resolvedBaseUrl, ...candidates.filter(u => u !== state.resolvedBaseUrl)]
         : candidates;
 
-      if (!baseUrls.length && CONFIG.fallbackApiUrl) {
-        baseUrls.push(CONFIG.fallbackApiUrl.replace(/\/+$/, ''));
+      if (!baseUrls.length && CONFIG.apiUrl) {
+        baseUrls.push(CONFIG.apiUrl.replace(/\/+$/, ''));
       }
 
       const fetchOptions = {
@@ -1938,7 +1955,9 @@
           if (err.isApiJsonError && err.status === 404) {
             throw err;
           }
-          state.deadBases.add(base);
+          if (baseUrls.length > 1) {
+            state.deadBases.add(base);
+          }
         }
       }
       throw lastErr || new Error('No se pudo conectar con la API');
@@ -2012,6 +2031,7 @@
         if (img.dataset.triedProxy !== '1' && CONFIG.proxyUrl && originalUrl.startsWith('http')) {
           img.dataset.triedProxy = '1';
           state.preferImageProxy = true;
+          try { sessionStorage.setItem(CONFIG.cacheKeys.preferImageProxy, '1'); } catch {}
           img.src = buildProxyUrl(originalUrl);
           return true;
         }
@@ -2031,19 +2051,21 @@
 
       img.src = useProxyNow ? buildProxyUrl(originalUrl) : originalUrl;
 
-      // Si un CDN está bloqueado/lento por ISP, cambiar al proxy en 3.2s
+      // Si un CDN está bloqueado/lento por ISP, cambiar al proxy en 2.0s
       if (!useProxyNow && CONFIG.proxyUrl && originalUrl.startsWith('http')) {
         slowTimer = setTimeout(() => {
           if (!img.complete || img.naturalWidth === 0) {
             tryProxyFallback();
           }
-        }, 3200);
+        }, 2000);
       }
     }
 
-    function createMediaImage(src, alt) {
+    function createMediaImage(src, alt, eager = false) {
       const img = document.createElement('img');
-      img.loading = 'lazy';
+      img.loading = eager ? 'eager' : 'lazy';
+      img.decoding = 'async';
+      if (eager) img.fetchPriority = 'high';
       applyResilientImage(img, src, alt, () => {
         const parent = img.parentElement;
         if (!parent || parent.querySelector('.img-fallback')) return;
@@ -2074,7 +2096,7 @@
         return;
       }
 
-      list.forEach(item => {
+      list.forEach((item, idx) => {
         const animeSlug = extractAnimeSlug(item);
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -2084,7 +2106,7 @@
 
         const media = document.createElement('div');
         media.className = 'card-media landscape';
-        media.appendChild(createMediaImage(item.cover, item.title));
+        media.appendChild(createMediaImage(item.cover, item.title, idx < 6));
 
         const scrim = document.createElement('div');
         scrim.className = 'card-scrim';
@@ -2112,7 +2134,7 @@
         return;
       }
 
-      list.forEach(item => {
+      list.forEach((item, idx) => {
         const animeSlug = extractAnimeSlug(item);
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -2122,7 +2144,7 @@
 
         const media = document.createElement('div');
         media.className = 'card-media portrait';
-        media.appendChild(createMediaImage(item.cover, item.title));
+        media.appendChild(createMediaImage(item.cover, item.title, idx < 6));
 
         const body = document.createElement('div');
         body.className = 'card-body';
@@ -2172,41 +2194,118 @@
     }
 
     /* =========================================================================
-       4. INICIO, SPOTLIGHT, ÚLTIMOS EPISODIOS, BÚSQUEDA Y FILTROS
+       4. CACHÉ SWR INSTANTÁNEA, INICIO, SPOTLIGHT, ÚLTIMOS EPISODIOS, BÚSQUEDA Y FILTROS
        ========================================================================= */
-    async function loadLatestEpisodes() {
-      renderSkeletons('latest-grid', 8);
+    function readSwr(key) {
       try {
-        const res = await apiRequest('/api/list/latest-episodes');
-        state.latestEpisodes = Array.isArray(res.data) ? res.data : [];
-        renderLatestGrid(state.latestEpisodes);
-      } catch (err) {
-        document.getElementById('latest-grid').innerHTML =
-          `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar los últimos episodios (${escapeHtml(err.message)}).</div>`;
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.ts !== 'number' || !('data' in parsed)) return null;
+        if (Date.now() - parsed.ts > CONFIG.cacheMaxAgeMs) return null;
+        return parsed.data;
+      } catch {
+        return null;
       }
     }
 
-    async function loadPopularSpotlightAndCatalog() {
-      renderSkeletons('catalog-grid', 12);
+    function writeSwr(key, data) {
+      try {
+        localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+      } catch {}
+    }
+
+    function readAnimeCache(slug) {
+      if (!slug) return null;
+      if (state.animeMemoryCache.has(slug)) return state.animeMemoryCache.get(slug);
+      try {
+        const map = JSON.parse(localStorage.getItem(CONFIG.cacheKeys.animeMap) || '{}');
+        const entry = map?.[slug];
+        if (!entry || !entry.data || Date.now() - (entry.ts || 0) > CONFIG.cacheMaxAgeMs) return null;
+        state.animeMemoryCache.set(slug, entry.data);
+        return entry.data;
+      } catch {
+        return null;
+      }
+    }
+
+    function writeAnimeCache(slug, detail) {
+      if (!slug || !detail) return;
+      state.animeMemoryCache.set(slug, detail);
+      try {
+        const map = JSON.parse(localStorage.getItem(CONFIG.cacheKeys.animeMap) || '{}');
+        map[slug] = { ts: Date.now(), data: detail };
+        const trimmed = Object.fromEntries(
+          Object.entries(map)
+            .sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0))
+            .slice(0, 15)
+        );
+        localStorage.setItem(CONFIG.cacheKeys.animeMap, JSON.stringify(trimmed));
+      } catch {}
+    }
+
+    function getListSignature(list, isEpisode) {
+      return (Array.isArray(list) ? list : [])
+        .map(x => `${x?.slug || ''}:${isEpisode ? x?.number || '' : x?.title || ''}`)
+        .join('|');
+    }
+
+    function applyLatestEpisodesData(list, skipIfIdentical = false) {
+      const next = Array.isArray(list) ? list : [];
+      if (skipIfIdentical && state.latestEpisodes.length && getListSignature(state.latestEpisodes, true) === getListSignature(next, true)) {
+        return;
+      }
+      state.latestEpisodes = next;
+      renderLatestGrid(next);
+    }
+
+    function applyPopularCatalogData(data, skipIfIdentical = false) {
+      const media = Array.isArray(data?.media) ? data.media : [];
+      const same = skipIfIdentical && state.catalogMedia.length && getListSignature(state.catalogMedia, false) === getListSignature(media, false);
+      state.catalogMedia = media;
+      state.catalogPage = data?.currentPage || 1;
+      state.catalogFoundPages = data?.foundPages || 1;
+      state.catalogHasNext = Boolean(data?.hasNextPage);
+      if (same) return;
+
+      state.spotlights = media.slice(0, 6);
+      renderHero();
+      startHeroRotation();
+      renderCatalogGrid('catalog-grid', state.catalogMedia);
+      renderPagination('catalog-pagination', state.catalogPage, state.catalogFoundPages, state.catalogHasNext, (p) => applyFilters(p));
+    }
+
+    async function loadLatestEpisodes(opts = {}) {
+      const silent = Boolean(opts.silent && state.latestEpisodes.length);
+      if (!silent) renderSkeletons('latest-grid', 8);
+      try {
+        const res = await apiRequest('/api/list/latest-episodes');
+        const list = Array.isArray(res.data) ? res.data : [];
+        writeSwr(CONFIG.cacheKeys.latest, list);
+        applyLatestEpisodesData(list, silent);
+      } catch (err) {
+        if (!silent) {
+          document.getElementById('latest-grid').innerHTML =
+            `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar los últimos episodios (${escapeHtml(err.message)}).</div>`;
+        }
+      }
+    }
+
+    async function loadPopularSpotlightAndCatalog(opts = {}) {
+      const silent = Boolean(opts.silent && state.catalogMedia.length);
+      if (!silent) renderSkeletons('catalog-grid', 12);
       try {
         const res = await fetchCatalogByFilters('popular', 1, [], [], []);
         const data = res.data || {};
-        const media = Array.isArray(data.media) ? data.media : [];
-        state.spotlights = media.slice(0, 6);
-        state.catalogMedia = media;
-        state.catalogPage = data.currentPage || 1;
-        state.catalogFoundPages = data.foundPages || 1;
-        state.catalogHasNext = Boolean(data.hasNextPage);
-
-        renderHero();
-        startHeroRotation();
-        renderCatalogGrid('catalog-grid', state.catalogMedia);
-        renderPagination('catalog-pagination', state.catalogPage, state.catalogFoundPages, state.catalogHasNext, (p) => applyFilters(p));
+        writeSwr(CONFIG.cacheKeys.popular, data);
+        applyPopularCatalogData(data, silent);
       } catch (err) {
-        document.getElementById('hero-title').textContent = 'BY_MONTA — Catálogo en Español';
-        document.getElementById('hero-desc').textContent = 'Explora episodios y series desde AnimeAV1 API.';
-        document.getElementById('catalog-grid').innerHTML =
-          `<div class="state-box" style="grid-column:1/-1;">Error cargando el catálogo (${escapeHtml(err.message)}).</div>`;
+        if (!silent) {
+          document.getElementById('hero-title').textContent = 'BY_MONTA — Catálogo en Español';
+          document.getElementById('hero-desc').textContent = 'Explora episodios y series desde AnimeAV1 API.';
+          document.getElementById('catalog-grid').innerHTML =
+            `<div class="state-box" style="grid-column:1/-1;">Error cargando el catálogo (${escapeHtml(err.message)}).</div>`;
+        }
       }
     }
 
@@ -2214,6 +2313,7 @@
       if (!state.spotlights.length) return;
       const item = state.spotlights[state.heroIndex];
       const bg = document.getElementById('hero-bg');
+      bg.fetchPriority = 'high';
       bg.classList.remove('loaded');
       applyResilientImage(bg, item.cover || '', item.title || 'Destacado', () => {
         bg.classList.remove('loaded');
@@ -2460,6 +2560,31 @@
       overlay.classList.remove('hidden');
       document.getElementById('overlay-msg').textContent = `Cargando ${previewMeta?.title || 'información del anime'}...`;
 
+      const cachedDetail = readAnimeCache(slug);
+      if (cachedDetail) {
+        state.currentAnime = cachedDetail;
+        renderAnimeDetailSidebar(cachedDetail);
+        updateFavoriteButtonUI();
+        const cachedEpisodes = Array.isArray(cachedDetail.episodes) ? cachedDetail.episodes : [];
+        const initialEp = requestedEpisode != null
+          ? requestedEpisode
+          : (cachedEpisodes.length ? cachedEpisodes[0].number : 1);
+        state.currentEpisodeNumber = initialEp;
+        renderEpisodesList();
+        loadEpisode(initialEp, skipBroadcast, loadId);
+
+        // Revalidar detalles en segundo plano por si salió un capítulo nuevo
+        apiRequest(`/api/anime/${encodeURIComponent(slug)}`).then((res) => {
+          if (loadId !== state.activeLoadId || !res?.data) return;
+          writeAnimeCache(slug, res.data);
+          state.currentAnime = res.data;
+          renderAnimeDetailSidebar(res.data);
+          updateFavoriteButtonUI();
+          renderEpisodesList();
+        }).catch(() => {});
+        return;
+      }
+
       try {
         const res = await apiRequest(`/api/anime/${encodeURIComponent(slug)}`);
         if (loadId !== state.activeLoadId) return;
@@ -2467,6 +2592,7 @@
         const detail = res.data;
         if (!detail) throw new Error('Detalle vacío');
 
+        writeAnimeCache(slug, detail);
         state.currentAnime = detail;
         renderAnimeDetailSidebar(detail);
         updateFavoriteButtonUI();
@@ -3679,13 +3805,18 @@
       renderFavorites();
       renderContinueWatching();
 
+      // Hidratación instantánea desde caché SWR (<20ms) mientras se refresca en segundo plano
+      const cachedLatest = readSwr(CONFIG.cacheKeys.latest);
+      const cachedPopular = readSwr(CONFIG.cacheKeys.popular);
+      const hasLatestCache = Array.isArray(cachedLatest) && cachedLatest.length > 0;
+      const hasPopularCache = Boolean(cachedPopular && Array.isArray(cachedPopular.media) && cachedPopular.media.length > 0);
+      if (hasLatestCache) applyLatestEpisodesData(cachedLatest);
+      if (hasPopularCache) applyPopularCatalogData(cachedPopular);
+
       const params = new URLSearchParams(window.location.search);
       const room = params.get('room');
       const slug = params.get('slug');
       const ep = parseInt(params.get('ep') || '1', 10);
-
-      // Resolver una sola vez la API activa antes de lanzar las llamadas del inicio
-      await resolveHealthyBase();
 
       if (room) {
         state.isHost = false;
@@ -3695,13 +3826,15 @@
       }
 
       if (slug) {
-        await openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true);
-        loadLatestEpisodes();
-        loadPopularSpotlightAndCatalog();
+        await Promise.all([
+          openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true),
+          loadLatestEpisodes({ silent: hasLatestCache }),
+          loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
+        ]);
       } else {
         await Promise.all([
-          loadLatestEpisodes(),
-          loadPopularSpotlightAndCatalog()
+          loadLatestEpisodes({ silent: hasLatestCache }),
+          loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
         ]);
       }
     });
