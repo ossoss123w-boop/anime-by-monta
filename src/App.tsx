@@ -1,184 +1,219 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from "react";
 import {
-  DEFAULT_ARABIC_WORKER_URL,
   fetchArabicWorker,
   readSwrCache,
   srtToVtt,
   upsertBoundedCacheMap,
   writeSwrCache,
-  type ArabicWorkerItem,
-} from './utils/kuroCore';
+} from "./utils/kuroCore";
 
-const CACHE_TTL_MS = 1000 * 60 * 10; // 10 minutos
+type Mode = "es" | "ar";
+
+type Hit = {
+  id: string;
+  title: string;
+  cover?: string;
+  slug?: string;
+  url?: string;
+};
+
+type WorkerBody = {
+  ok?: boolean;
+  count?: number;
+  items?: Array<Record<string, unknown>>;
+};
+
+const AV1 = "https://animeav1.ahmedrangel.com/api";
+const TTL_MS = 10 * 60 * 1000;
+const AR_TIMEOUT_MS = 7000;
+
+const memory = new Map<string, Hit[]>();
+
+function asHits(items: Array<Record<string, unknown>> | undefined): Hit[] {
+  return (items ?? []).map((item, index) => ({
+    id: String(item.id ?? item.slug ?? item.url ?? index),
+    title: String(item.title ?? item.name ?? "Sin título"),
+    cover: typeof item.cover === "string" ? item.cover : typeof item.image === "string" ? item.image : undefined,
+    slug: typeof item.slug === "string" ? item.slug : undefined,
+    url: typeof item.url === "string" ? item.url : typeof item.link === "string" ? item.link : undefined,
+  }));
+}
 
 export default function App() {
-  const [langMode, setLangMode] = useState<'ES' | 'AR'>('AR');
-  const [searchQuery, setSearchQuery] = useState('Sword Art Online');
-  const [arItems, setArItems] = useState<ArabicWorkerItem[]>([]);
-  const [loadingAr, setLoadingAr] = useState(false);
-  const [arNotice, setArNotice] = useState('');
+  const [mode, setMode] = useState<Mode>("es");
+  const [query, setQuery] = useState("Sword Art Online");
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [subsOn, setSubsOn] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const trackUrl = useRef<string | null>(null);
+  const searchGen = useRef(0);
 
-  // Reproductor y subtítulos en árabe (.srt / .vtt)
-  const [videoUrl, setVideoUrl] = useState('');
-  const [subUrl, setSubUrl] = useState<string | null>(null);
-  const [subName, setSubName] = useState('');
+  useEffect(() => () => {
+    if (trackUrl.current) URL.revokeObjectURL(trackUrl.current);
+  }, []);
 
-  const storage = typeof window !== 'undefined' ? window.localStorage : null;
+  async function searchEs(q: string, generation: number) {
+    const key = `es:${q}`;
+    const cached = readSwrCache<Hit[]>(key);
+    if (cached?.data?.length) {
+      if (generation === searchGen.current) setHits(cached.data);
+      if (cached.fresh) return;
+    }
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), AR_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${AV1}/search?query=${encodeURIComponent(q)}`, { signal: ctrl.signal });
+      if (!res.ok) throw new Error(String(res.status));
+      const json = await res.json();
+      const list = asHits(json?.data?.media);
+      if (generation !== searchGen.current) return;
+      setHits(list);
+      setNotice(list.length ? "" : "Sin resultados en AnimeAV1.");
+      if (list.length) {
+        writeSwrCache(key, list, TTL_MS);
+        upsertBoundedCacheMap(memory, key, list, 40);
+      }
+    } catch {
+      if (generation !== searchGen.current) return;
+      if (!cached?.data?.length) {
+        setHits([]);
+        setNotice("AnimeAV1 no respondió. Puedes cambiar a AR o reintentar.");
+      }
+    } finally {
+      window.clearTimeout(timer);
+      if (generation === searchGen.current) setBusy(false);
+    }
+  }
 
-  async function loadArabicCatalog(queryText = '', forceRefresh = false) {
-    const cleanQ = queryText.trim();
-    const cacheKey = `kuro_ar_${cleanQ.toLowerCase() || 'latest'}`;
-
-    if (!forceRefresh) {
-      const cached = readSwrCache<ArabicWorkerItem[]>(storage, cacheKey, CACHE_TTL_MS);
-      if (cached && cached.length > 0) {
-        setArItems(cached);
-        setArNotice('Mostrado desde caché rápida.');
+  async function searchAr(q: string, generation: number) {
+    const key = `ar:${q}`;
+    const cached = readSwrCache<Hit[]>(key);
+    if (cached?.data?.length) {
+      if (generation === searchGen.current) setHits(cached.data);
+      if (cached.fresh) {
+        setNotice("");
+        setBusy(false);
         return;
       }
     }
-
-    setLoadingAr(true);
-    setArNotice('Consultando fuente Árabe (AR) sin bloquear la interfaz...');
-
-    const result = await fetchArabicWorker(DEFAULT_ARABIC_WORKER_URL, {
-      query: cleanQ,
-      timeoutMs: 7000,
-    });
-
-    setLoadingAr(false);
-
-    if (result.ok && result.items.length > 0) {
-      setArItems(result.items);
-      setArNotice(`Se encontraron ${result.count} resultados en AR.`);
-      writeSwrCache(storage, cacheKey, result.items);
-      upsertBoundedCacheMap(storage, 'kuro_ar_history', cacheKey, result.count, 10);
-    } else {
-      setArItems([]);
-      setArNotice(
-        result.error
-          ? `Fuente AR no disponible ahora (${result.error}). Puedes usar subtítulos .srt/.vtt en árabe o cambiar a ES.`
-          : 'La fuente AR devolvió 0 resultados (witanime.site puede cargar este contenido de forma dinámica). Puedes cargar subtítulos en árabe o usar ES.'
-      );
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), AR_TIMEOUT_MS);
+    try {
+      const body = (await fetchArabicWorker(`/search?q=${encodeURIComponent(q)}`, {
+        signal: ctrl.signal,
+      })) as WorkerBody;
+      const list = asHits(body?.items);
+      const empty = !list.length || body?.count === 0;
+      if (generation !== searchGen.current) return;
+      if (empty) {
+        if (!cached?.data?.length) setHits([]);
+        setNotice("Sin resultados desde el Worker ahora mismo.");
+        return;
+      }
+      setHits(list);
+      setNotice("");
+      writeSwrCache(key, list, TTL_MS);
+      upsertBoundedCacheMap(memory, key, list, 40);
+    } catch {
+      if (generation !== searchGen.current) return;
+      if (!cached?.data?.length) setHits([]);
+      setNotice("Sin resultados desde el Worker ahora mismo.");
+    } finally {
+      window.clearTimeout(timer);
+      if (generation === searchGen.current) setBusy(false);
     }
   }
 
-  useEffect(() => {
-    if (langMode === 'AR') {
-      loadArabicCatalog(searchQuery);
-    }
-  }, [langMode]);
+  function onSearch(event: React.FormEvent) {
+    event.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    const generation = ++searchGen.current;
+    setBusy(true);
+    setNotice(mode === "ar" ? "Cargando…" : "");
+    if (mode === "ar") void searchAr(q, generation);
+    else void searchEs(q, generation);
+  }
 
-  function handleSubtitleFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function onSubtitle(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    const video = videoRef.current;
+    if (!file || !video) return;
+    const raw = await file.text();
+    const vtt = /\.srt$/i.test(file.name) || !raw.trimStart().startsWith("WEBVTT") ? srtToVtt(raw) : raw;
+    if (trackUrl.current) URL.revokeObjectURL(trackUrl.current);
+    trackUrl.current = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
+    video.querySelectorAll("track[data-ar]").forEach((node) => node.remove());
+    const track = document.createElement("track");
+    track.dataset.ar = "1";
+    track.kind = "subtitles";
+    track.label = "العربية";
+    track.srclang = "ar";
+    track.src = trackUrl.current;
+    track.default = subsOn;
+    video.append(track);
+    track.track.mode = subsOn ? "showing" : "hidden";
+  }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const vttText = srtToVtt(text);
-      const blob = new Blob([vttText], { type: 'text/vtt;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-
-      if (subUrl) URL.revokeObjectURL(subUrl);
-      setSubUrl(blobUrl);
-      setSubName(file.name);
-    };
-    reader.readAsText(file, 'utf-8');
+  function toggleTrack() {
+    const next = !subsOn;
+    setSubsOn(next);
+    const track = videoRef.current?.querySelector("track[data-ar]") as HTMLTrackElement | null;
+    if (track?.track) track.track.mode = next ? "showing" : "hidden";
   }
 
   return (
-    <div style={{ fontFamily: 'sans-serif', padding: 20, maxWidth: 960, margin: '0 auto' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-        <h1 style={{ margin: 0 }}>KuroStream — ES / AR</h1>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            type="button"
-            onClick={() => setLangMode('ES')}
-            style={{ padding: '8px 14px', fontWeight: langMode === 'ES' ? 700 : 400 }}
-          >
-            ES (AnimeAV1)
-          </button>
-          <button
-            type="button"
-            onClick={() => setLangMode('AR')}
-            style={{ padding: '8px 14px', fontWeight: langMode === 'AR' ? 700 : 400 }}
-          >
-            AR (Worker)
-          </button>
-        </div>
+    <main style={{ fontFamily: "system-ui, sans-serif", padding: 16, maxWidth: 960, margin: "0 auto" }}>
+      <header style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <strong>KuroStream</strong>
+        <button type="button" aria-pressed={mode === "es"} onClick={() => setMode("es")}>ES · AnimeAV1</button>
+        <button type="button" aria-pressed={mode === "ar"} onClick={() => setMode("ar")}>AR · Worker</button>
+        <form onSubmit={onSearch} style={{ display: "flex", gap: 8, flex: 1 }}>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Sword Art Online, SAO II…"
+            aria-label="Buscar"
+            style={{ flex: 1 }}
+          />
+          <button type="submit">Buscar</button>
+        </form>
       </header>
 
-      {langMode === 'AR' ? (
-        <section style={{ marginBottom: 24 }}>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar en árabe (ej. Sword Art Online)..."
-              style={{ flex: 1, padding: 8 }}
-            />
-            <button type="button" onClick={() => loadArabicCatalog(searchQuery, true)} style={{ padding: '8px 14px' }}>
-              Buscar AR
+      {notice ? <p role="status" style={{ color: "#8a6a22" }}>{busy && mode === "ar" ? "Cargando…" : notice}</p> : null}
+
+      <ul style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 12, padding: 0, listStyle: "none" }}>
+        {hits.map((hit) => (
+          <li key={hit.id}>
+            <button type="button" onClick={() => hit.url && setVideoUrl(hit.url)} style={{ width: "100%" }}>
+              {hit.cover ? <img src={hit.cover} alt="" style={{ width: "100%", aspectRatio: "2/3", objectFit: "cover" }} /> : null}
+              <span>{hit.title}</span>
             </button>
-          </div>
+          </li>
+        ))}
+      </ul>
 
-          {loadingAr && <p>Cargando...</p>}
-          {arNotice && <p>{arNotice}</p>}
-
-          {arItems.length > 0 && (
-            <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
-              {arItems.map((item, idx) => (
-                <li key={`${item.url}-${idx}`} style={{ border: '1px solid #444', borderRadius: 8, padding: 10 }}>
-                  {item.poster && (
-                    <img
-                      src={item.poster}
-                      alt={item.title || 'Anime'}
-                      style={{ width: '100%', height: 140, objectFit: 'cover', borderRadius: 6, marginBottom: 8 }}
-                    />
-                  )}
-                  <div style={{ fontWeight: 600, marginBottom: 6 }}>{item.title}</div>
-                  <a href={item.url} target="_blank" rel="noreferrer">
-                    Abrir enlace
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : (
-        <section style={{ marginBottom: 24, border: '1px solid #444', borderRadius: 8, padding: 14 }}>
-          <h2 style={{ marginTop: 0 }}>Modo ES (AnimeAV1)</h2>
-          <p>
-            Aquí mantienes tu flujo principal de AnimeAV1 en español sin que el modo Árabe interfiera ni bloquee la navegación.
-          </p>
-        </section>
-      )}
-
-      <section style={{ border: '1px solid #444', borderRadius: 8, padding: 14 }}>
-        <h2 style={{ marginTop: 0 }}>Reproductor y subtítulos en árabe (.srt / .vtt)</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
-          <input
-            type="text"
-            value={videoUrl}
-            onChange={(e) => setVideoUrl(e.target.value)}
-            placeholder="URL directa de vídeo (.mp4 / .m3u8 / .webm) si tienes enlace directo"
-            style={{ padding: 8 }}
-          />
+      <section>
+        <video ref={videoRef} controls src={videoUrl || undefined} style={{ width: "100%", background: "#000" }} />
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <label>
-            Subtítulo en árabe (.srt o .vtt):{' '}
-            <input type="file" accept=".srt,.vtt" onChange={handleSubtitleFile} />
+            Subtítulos AR (.srt / .vtt)
+            <input type="file" accept=".srt,.vtt,text/vtt" hidden onChange={onSubtitle} />
           </label>
-          {subName && <span>Subtítulo cargado: {subName}</span>}
+          <button type="button" onClick={toggleTrack}>{subsOn ? "Ocultar pista ar" : "Mostrar pista ar"}</button>
+          <input
+            type="url"
+            placeholder="URL mp4 / m3u8"
+            onKeyDown={(event) => {
+              if (event.key === "Enter") setVideoUrl((event.target as HTMLInputElement).value.trim());
+            }}
+            style={{ flex: 1, minWidth: 200 }}
+          />
         </div>
-
-        <video controls style={{ width: '100%', maxHeight: 420, background: '#000' }} src={videoUrl || undefined}>
-          {subUrl && (
-            <track kind="subtitles" src={subUrl} srcLang="ar" label="العربية" default />
-          )}
-        </video>
       </section>
-    </div>
+    </main>
   );
 }
