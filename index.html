@@ -10,14 +10,66 @@
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/png" href="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://kuro-proxy.ossoss123w.workers.dev" crossorigin />
   <link rel="preconnect" href="https://animeav1.ahmedrangel.com" crossorigin />
   <link rel="preconnect" href="https://cdn.animeav1.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <link rel="preconnect" href="https://graphql.anilist.co" crossorigin />
+  <link rel="preconnect" href="https://s4.anilist.co" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+  <script>
+    /* Prefetch inmediato a t=0ms antes de parsear CSS/módulos, con carrera proxy vs directo */
+    (function () {
+      var API = 'https://animeav1.ahmedrangel.com';
+      var PROXY = 'https://kuro-proxy.ossoss123w.workers.dev/?url=';
+      function fetchJsonFast(url, timeoutMs) {
+        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var tid = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 3800) : null;
+        return fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl ? ctrl.signal : undefined })
+          .then(function (r) {
+            if (tid) clearTimeout(tid);
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          });
+      }
+      function hedgedGet(targetUrl) {
+        var pProxy = fetchJsonFast(PROXY + encodeURIComponent(targetUrl), 3800);
+        return new Promise(function (resolve, reject) {
+          var settled = false;
+          var errs = 0;
+          var pDirect = null;
+          function done(data) {
+            if (!settled) { settled = true; clearTimeout(hedge); resolve(data); }
+          }
+          function fail(err) {
+            errs++;
+            if (!settled && errs >= 2) reject(err);
+          }
+          pProxy.then(done).catch(function (e) {
+            if (!pDirect) {
+              clearTimeout(hedge);
+              pDirect = fetchJsonFast(targetUrl, 3800);
+              pDirect.then(done).catch(fail);
+            } else {
+              fail(e);
+            }
+          });
+          var hedge = setTimeout(function () {
+            if (!settled && !pDirect) {
+              pDirect = fetchJsonFast(targetUrl, 3800);
+              pDirect.then(done).catch(fail);
+            }
+          }, 120);
+        });
+      }
+      window.__BYMONTA_PREFETCH__ = {
+        latest: hedgedGet(API + '/api/list/latest-episodes').catch(function () { return null; }),
+        popular: hedgedGet(API + '/api/search/by-url?url=' + encodeURIComponent('https://animeav1.com/catalogo?order=popular&page=1')).catch(function () { return null; })
+      };
+    })();
+  </script>
   <script type="module" src="/src/firebaseBridge.ts"></script>
   <style>
     :root {
@@ -367,10 +419,13 @@
       overflow: hidden;
       min-height: 390px;
       display: flex;
-      align-items: flex-end;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2rem;
+      padding: 2.3rem 2.5rem;
       border: 1px solid var(--border-hairline);
       background: #121420;
-      margin-bottom: 2.5rem;
+      margin-bottom: 2.25rem;
     }
 
     .hero-bg {
@@ -380,9 +435,15 @@
       height: 100%;
       object-fit: cover;
       object-position: center 25%;
-      filter: brightness(0.55) saturate(1.1);
+      filter: blur(22px) brightness(0.42) saturate(1.25);
+      transform: scale(1.12);
       opacity: 0;
-      transition: opacity 0.35s var(--ease-out);
+      transition: opacity 0.35s var(--ease-out), filter 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+    }
+
+    .hero-bg.has-banner {
+      filter: brightness(0.55) saturate(1.12);
+      transform: scale(1.01);
     }
 
     .hero-bg.loaded {
@@ -394,15 +455,41 @@
       position: absolute;
       inset: 0;
       background:
-        linear-gradient(90deg, rgba(11, 12, 18, 0.96) 0%, rgba(11, 12, 18, 0.78) 48%, rgba(11, 12, 18, 0.2) 100%),
-        linear-gradient(0deg, rgba(11, 12, 18, 0.98) 0%, transparent 58%);
+        linear-gradient(90deg, rgba(11, 12, 18, 0.96) 0%, rgba(11, 12, 18, 0.8) 52%, rgba(11, 12, 18, 0.38) 100%),
+        linear-gradient(0deg, rgba(11, 12, 18, 0.95) 0%, transparent 55%);
     }
 
     .hero-content {
       position: relative;
       z-index: 2;
-      padding: 2.5rem;
-      max-width: 680px;
+      max-width: 660px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .hero-poster-wrap {
+      position: relative;
+      z-index: 2;
+      flex-shrink: 0;
+      margin-right: 4.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hero-poster {
+      width: 196px;
+      aspect-ratio: 2 / 3;
+      object-fit: cover;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: #171926;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65);
+      transition: transform 0.25s var(--ease-out), opacity 0.25s var(--ease-out);
+    }
+
+    .hero-poster:hover {
+      transform: translateY(-3px) scale(1.015);
     }
 
     .hero-kicker {
@@ -414,7 +501,7 @@
     }
 
     .hero-title {
-      font-size: clamp(1.85rem, 3.6vw, 2.9rem);
+      font-size: clamp(1.85rem, 3.6vw, 2.85rem);
       font-weight: 800;
       line-height: 1.12;
       margin-bottom: 0.75rem;
@@ -476,6 +563,93 @@
       background: var(--accent);
       color: #0b0c12;
       border-color: var(--accent);
+    }
+
+    .w2g-hub-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .w2g-hub-card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 1.4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .w2g-hub-card h3 {
+      font-size: 1.12rem;
+      font-weight: 700;
+    }
+
+    .w2g-hub-card p {
+      font-size: 0.88rem;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* WEEKLY SCHEDULE (LUNES - DOMINGO) */
+    .weekday-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 1.35rem;
+    }
+
+    .weekday-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-height: 40px;
+      padding: 0.45rem 0.95rem;
+      border-radius: 10px;
+      border: 1px solid var(--border-hairline);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-secondary);
+      font-family: var(--font-display);
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.16s var(--ease-out), border-color 0.16s var(--ease-out), color 0.16s var(--ease-out);
+    }
+
+    .weekday-tab:hover {
+      color: var(--text-primary);
+      border-color: rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .weekday-tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0b0c12;
+      font-weight: 700;
+    }
+
+    .weekday-today-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      opacity: 0.88;
+      padding: 0.1rem 0.42rem;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .weekday-tab.active .weekday-today-tag {
+      background: rgba(11, 12, 18, 0.16);
+    }
+
+    .latest-loadmore-wrap {
+      display: flex;
+      justify-content: center;
+      margin-top: 1.5rem;
     }
 
     /* SECTIONS */
@@ -1050,9 +1224,14 @@
 
     .detail-poster {
       width: 100%;
+      max-width: 240px;
+      margin: 0 auto;
+      display: block;
       aspect-ratio: 2 / 3;
       object-fit: cover;
-      border-radius: 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
       background: #171926;
     }
 
@@ -1244,13 +1423,15 @@
 
     /* RESPONSIVE */
     @media (max-width: 960px) {
-      .nav-links { display: none; }
       .nav-inner { padding: 0.65rem 1rem; gap: 0.65rem; flex-wrap: wrap; }
-      .nav-center { order: 3; flex: 1 1 100%; width: 100%; }
+      .nav-center { order: 3; flex: 1 1 100%; width: 100%; flex-direction: column; align-items: stretch; gap: 0.55rem; }
+      .nav-links { display: flex; gap: 0.72rem; overflow-x: auto; padding-bottom: 0.15rem; scrollbar-width: none; }
+      .nav-links::-webkit-scrollbar { display: none; }
+      .nav-link { font-size: 0.82rem; }
       .search-form { min-width: 0; max-width: none; width: 100%; }
       main { padding: 1rem; }
-      .hero { min-height: 360px; }
-      .hero-content { padding: 1.4rem 1.4rem 4.4rem; }
+      .hero { min-height: 360px; padding: 1.4rem 1.4rem 4.4rem; }
+      .hero-poster-wrap { display: none; }
       .hero-nav { right: 1rem; bottom: 1rem; }
     }
 
@@ -1265,7 +1446,7 @@
 <body>
   <header>
     <div class="nav-inner">
-      <a href="#inicio" class="brand" onclick="goHome(); return false;" aria-label="BY_MONTA Inicio">
+      <a href="#inicio" class="brand" onclick="switchTab('home'); return false;" aria-label="BY_MONTA Inicio">
         <img
           src="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png"
           alt="Logo BY_MONTA"
@@ -1276,10 +1457,11 @@
 
       <nav class="nav-center" aria-label="Navegación principal">
         <div class="nav-links">
-          <button type="button" class="nav-link active" id="nav-home" onclick="goHome()">Inicio</button>
-          <button type="button" class="nav-link" onclick="scrollToSection('latest-section')">Últimos</button>
-          <button type="button" class="nav-link" onclick="scrollToSection('catalog-section')">Explorar</button>
-          <button type="button" class="nav-link" onclick="createOrCopyRoom()">Watch2Together</button>
+          <button type="button" class="nav-link active" id="nav-home" onclick="switchTab('home')">Inicio</button>
+          <button type="button" class="nav-link" id="nav-latest" onclick="switchTab('latest')">Últimos</button>
+          <button type="button" class="nav-link" id="nav-schedule" onclick="switchTab('schedule')">Calendario</button>
+          <button type="button" class="nav-link" id="nav-explore" onclick="switchTab('explore')">Explorar</button>
+          <button type="button" class="nav-link" id="nav-w2g" onclick="switchTab('w2g')">Watch2Together</button>
         </div>
 
         <form class="search-form" onsubmit="handleSearch(event)">
@@ -1308,19 +1490,22 @@
   </header>
 
   <main>
-    <!-- HOME VIEW -->
-    <div id="home-view">
+    <!-- APARTADO: INICIO -->
+    <div id="tab-home">
       <section class="hero" id="hero-section" aria-label="Anime destacado">
-        <img id="hero-bg" class="hero-bg" src="" alt="Portada destacada" referrerpolicy="no-referrer" />
+        <img id="hero-bg" class="hero-bg" src="" alt="Fondo destacado" referrerpolicy="no-referrer" />
         <div class="hero-content">
           <span id="hero-kicker" class="hero-kicker">Destacado del catálogo</span>
-          <h1 id="hero-title" class="hero-title">Cargando catálogo de AnimeAV1...</h1>
+          <h1 id="hero-title" class="hero-title">Cargando catálogo de BY_MONTA...</h1>
           <div id="hero-meta" class="hero-meta"></div>
           <p id="hero-desc" class="hero-desc"></p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary" id="hero-watch-btn" onclick="watchHero()">▶ Ver anime</button>
             <button type="button" class="btn" onclick="watchHeroWithFriends()">Ver con amigos</button>
           </div>
+        </div>
+        <div class="hero-poster-wrap">
+          <img id="hero-poster" class="hero-poster" src="" alt="Carátula destacada" referrerpolicy="no-referrer" />
         </div>
         <div class="hero-nav">
           <button type="button" class="hero-arrow" onclick="prevHero()" aria-label="Destacado anterior">‹</button>
@@ -1366,39 +1551,95 @@
         <div id="continue-grid" class="continue-grid"></div>
       </section>
 
-      <!-- SEARCH RESULTS -->
-      <section id="search-results-section" class="section hidden" aria-label="Resultados de búsqueda">
+      <!-- HOME PREVIEW: ÚLTIMOS ESTRENOS -->
+      <section id="home-latest-preview" class="section" aria-label="Vista previa últimos episodios">
         <div class="section-header">
           <div>
-            <h2 id="search-results-title" class="section-title">Resultados</h2>
-            <p id="search-results-sub" class="section-sub"></p>
+            <h2 class="section-title">Últimos estrenos</h2>
+            <p class="section-sub">Capítulos recién subidos en español</p>
           </div>
-          <button type="button" class="btn btn-sm" onclick="clearSearch()">Cerrar búsqueda</button>
+          <button type="button" class="btn btn-sm" onclick="switchTab('latest')">Ver todos en Últimos ›</button>
         </div>
-        <div id="search-grid" class="grid-portrait"></div>
-        <div id="search-pagination" class="pagination hidden"></div>
+        <div id="home-latest-grid" class="grid-landscape"></div>
       </section>
 
-      <!-- LATEST EPISODES (GET /api/list/latest-episodes) -->
+      <!-- HOME PREVIEW: POPULARES -->
+      <section id="home-popular-preview" class="section" aria-label="Vista previa populares">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Más populares</h2>
+            <p class="section-sub">Los animes favoritos del catálogo</p>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="switchTab('explore')">Ir a Explorar ›</button>
+        </div>
+        <div id="home-popular-grid" class="grid-portrait"></div>
+      </section>
+    </div>
+
+    <!-- APARTADO: ÚLTIMOS EPISODIOS Y ESTRENOS -->
+    <div id="tab-latest" class="hidden">
       <section id="latest-section" class="section" aria-label="Últimos episodios lanzados">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Últimos episodios lanzados</h2>
-            <p class="section-sub">Estrenos más recientes en español</p>
+            <h2 class="section-title">Últimos episodios y estrenos</h2>
+            <p class="section-sub">Capítulos recién subidos y catálogo extendido de estrenos en español</p>
           </div>
-          <button type="button" class="btn btn-sm" onclick="loadLatestEpisodes()">Actualizar</button>
+          <div class="control-group">
+            <button type="button" class="btn btn-sm btn-active" onclick="switchTab('schedule')">Calendario semanal ›</button>
+            <button type="button" class="btn btn-sm" onclick="refreshLatestView()">Actualizar</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
+          </div>
         </div>
         <div id="latest-grid" class="grid-landscape"></div>
       </section>
 
-      <!-- FILTER EXPLORER & POPULAR CATALOG (POST /api/search/by-filter) -->
+      <section id="latest-series-section" class="section" aria-label="Más estrenos recientes">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">Más animes recién estrenados</h3>
+            <p id="latest-series-sub" class="section-sub">Más lanzamientos recientes del catálogo</p>
+          </div>
+        </div>
+        <div id="latest-series-grid" class="grid-portrait"></div>
+        <div class="latest-loadmore-wrap">
+          <button type="button" id="latest-load-more-btn" class="btn hidden" onclick="loadMoreLatestReleases()">Cargar más estrenos</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- APARTADO: CALENDARIO SEMANAL (LUNES A DOMINGO) -->
+    <div id="tab-schedule" class="hidden">
+      <section id="schedule-section" class="section" aria-label="Calendario semanal de estrenos">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Calendario semanal · Mejores estrenos por día</h2>
+            <p id="schedule-sub" class="section-sub">Los animes mejor valorados del mundo que salen cada día (tu hora local)</p>
+          </div>
+          <div class="control-group">
+            <button type="button" class="btn btn-sm" onclick="loadWeeklySchedule(true)">Actualizar</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('latest')">Últimos ›</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
+          </div>
+        </div>
+
+        <div id="weekday-tabs" class="weekday-bar" role="tablist" aria-label="Días de la semana"></div>
+        <div id="schedule-day-meta" class="section-sub" style="margin-bottom:1rem;"></div>
+        <div id="schedule-grid" class="grid-portrait"></div>
+      </section>
+    </div>
+
+    <!-- APARTADO: EXPLORAR CATÁLOGO -->
+    <div id="tab-explore" class="hidden">
       <section id="catalog-section" class="section" aria-label="Explorar catálogo por filtros">
         <div class="section-header">
           <div>
             <h2 id="catalog-title" class="section-title">Explorar catálogo</h2>
             <p id="catalog-sub" class="section-sub">Filtra por tipo, estado, orden y géneros</p>
           </div>
-          <button type="button" class="btn btn-sm" id="toggle-filters-btn" onclick="toggleFiltersPanel()">Ocultar filtros</button>
+          <div class="control-group">
+            <button type="button" class="btn btn-sm" id="toggle-filters-btn" onclick="toggleFiltersPanel()">Ocultar filtros</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
+          </div>
         </div>
 
         <div id="filter-panel" class="filter-panel">
@@ -1442,6 +1683,64 @@
 
         <div id="catalog-grid" class="grid-portrait"></div>
         <div id="catalog-pagination" class="pagination hidden"></div>
+      </section>
+    </div>
+
+    <!-- APARTADO: BÚSQUEDA -->
+    <div id="tab-search" class="hidden">
+      <section id="search-results-section" class="section" aria-label="Resultados de búsqueda">
+        <div class="section-header">
+          <div>
+            <h2 id="search-results-title" class="section-title">Resultados</h2>
+            <p id="search-results-sub" class="section-sub"></p>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="clearSearch()">← Volver</button>
+        </div>
+        <div id="search-grid" class="grid-portrait"></div>
+        <div id="search-pagination" class="pagination hidden"></div>
+      </section>
+    </div>
+
+    <!-- APARTADO: WATCH2TOGETHER HUB -->
+    <div id="tab-w2g" class="hidden">
+      <section class="section" aria-label="Watch2Together salas compartidas">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Watch2Together</h2>
+            <p class="section-sub">Crea una sala sincronizada con chat y voz o únete al enlace de un amigo</p>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
+        </div>
+
+        <div id="w2g-active-card" class="cloud-banner hidden" style="margin-bottom:1.25rem;">
+          <span id="w2g-active-text">Tienes una sala activa en curso.</span>
+          <button type="button" class="btn btn-sm btn-primary" onclick="returnToActiveRoom()">Volver al reproductor de la sala</button>
+        </div>
+
+        <div class="w2g-hub-grid">
+          <div class="w2g-hub-card">
+            <h3>Crear una sala nueva</h3>
+            <p>Elige un anime o empieza directamente con el destacado actual. Obtendrás un enlace único para invitar a tus amigos con cronómetro, chat y micrófono en vivo.</p>
+            <div class="field-group">
+              <label for="w2g-anime-select">Anime inicial (opcional)</label>
+              <select id="w2g-anime-select" class="field-select"></select>
+            </div>
+            <div>
+              <button type="button" class="btn btn-primary" onclick="startRoomFromHub()">Crear sala y copiar enlace</button>
+            </div>
+          </div>
+
+          <div class="w2g-hub-card">
+            <h3>Unirse a una sala existente</h3>
+            <p>Pega aquí el enlace completo de invitación o el código de sala (por ejemplo, <code style="font-family:var(--font-mono);">bymonta-abc123</code>) que te envió tu amigo.</p>
+            <form onsubmit="joinRoomFromHub(event)" style="display:flex;flex-direction:column;gap:0.75rem;">
+              <input id="w2g-join-input" type="text" class="field-input" placeholder="Pega enlace o código de sala..." aria-label="Enlace o código de sala" />
+              <div>
+                <button type="submit" class="btn btn-active">Unirse a la sala</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -1650,11 +1949,14 @@
       cacheKeys: {
         latest: 'bymonta_cache_latest_v1',
         popular: 'bymonta_cache_popular_v1',
+        latestReleases: 'bymonta_cache_latest_rel_v1',
+        schedule: 'bymonta_cache_schedule_v1',
         animeMap: 'bymonta_cache_anime_v1',
         preferImageProxy: 'bymonta_prefer_img_proxy_v1'
       },
       cacheMaxAgeMs: 12 * 60 * 60 * 1000,
-      timeoutMs: 5500
+      scheduleCacheMaxAgeMs: 30 * 60 * 1000,
+      timeoutMs: 3800
     };
 
     const FILTER_CATALOG = {
@@ -1700,6 +2002,13 @@
       heroIndex: 0,
       heroTimer: null,
       latestEpisodes: [],
+      latestReleases: [],
+      latestReleasesPage: 0,
+      latestReleasesHasNext: false,
+      latestReleasesLoaded: false,
+      scheduleBuckets: null,
+      selectedDayIndex: new Date().getDay(),
+      scheduleLoading: false,
       catalogMedia: [],
       catalogPage: 1,
       catalogFoundPages: 1,
@@ -1820,6 +2129,22 @@
       return `${out.join('\n')}\n`;
     }
 
+    const loadedScriptPromises = new Map();
+    function ensureExternalScript(src, isLoadedFn) {
+      if (isLoadedFn && isLoadedFn()) return Promise.resolve();
+      if (loadedScriptPromises.has(src)) return loadedScriptPromises.get(src);
+      const p = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error(`No se pudo cargar ${src}`));
+        document.head.appendChild(s);
+      });
+      loadedScriptPromises.set(src, p);
+      return p;
+    }
+
     async function fetchWithTimeout(url, options = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CONFIG.timeoutMs);
@@ -1852,14 +2177,50 @@
       const method = (options.method || 'GET').toUpperCase();
       const canUseProxy = Boolean(CONFIG.proxyUrl);
 
-      // En GET usamos primero el Worker edge-cached (responde ~100ms si está en caché) y si falla vamos directo
+      // En GET usamos carrera escalonada (120ms hedge): si la caché edge del proxy responde en <120ms gana al instante; si no, directo compite en paralelo
       if (method === 'GET' && canUseProxy) {
-        try {
-          return await fetchJsonOnce(buildProxyUrl(targetUrl), options);
-        } catch (proxyErr) {
-          if (proxyErr.isApiJsonError) throw proxyErr;
-          return await fetchJsonOnce(targetUrl, options);
-        }
+        return await new Promise((resolve, reject) => {
+          let settled = false;
+          let errCount = 0;
+          let directStarted = false;
+          const finish = (val) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(hedgeTimer);
+              resolve(val);
+            }
+          };
+          const fail = (err) => {
+            errCount++;
+            if (!settled && (err?.isApiJsonError && err.status === 404)) {
+              settled = true;
+              clearTimeout(hedgeTimer);
+              reject(err);
+              return;
+            }
+            if (!settled && errCount >= 2) {
+              reject(err);
+            }
+          };
+          const startDirect = () => {
+            if (directStarted || settled) return;
+            directStarted = true;
+            fetchJsonOnce(targetUrl, options).then(finish).catch(fail);
+          };
+
+          fetchJsonOnce(buildProxyUrl(targetUrl), options)
+            .then(finish)
+            .catch((proxyErr) => {
+              if (proxyErr?.isApiJsonError && proxyErr.status === 404) {
+                fail(proxyErr);
+                return;
+              }
+              clearTimeout(hedgeTimer);
+              startDirect();
+            });
+
+          const hedgeTimer = setTimeout(startDirect, 120);
+        });
       }
 
       try {
@@ -2008,6 +2369,10 @@
     /* =========================================================================
        3. RENDERIZADO DE TARJETAS Y ESTADOS
        ========================================================================= */
+    function isProxyableImageHost(url) {
+      return typeof url === 'string' && /^https:\/\/([^/]+\.)?animeav1\.com\//i.test(url);
+    }
+
     function applyResilientImage(img, originalUrl, altText, onAllFailed) {
       if (!img) return;
       img.alt = altText || 'Portada';
@@ -2020,7 +2385,8 @@
         return;
       }
 
-      const useProxyNow = state.preferImageProxy && CONFIG.proxyUrl && !originalUrl.startsWith('data:');
+      const canProxyImg = Boolean(CONFIG.proxyUrl && isProxyableImageHost(originalUrl));
+      const useProxyNow = state.preferImageProxy && canProxyImg;
       if (useProxyNow) {
         img.dataset.triedProxy = '1';
       }
@@ -2028,7 +2394,7 @@
       let slowTimer = null;
       const tryProxyFallback = () => {
         if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
-        if (img.dataset.triedProxy !== '1' && CONFIG.proxyUrl && originalUrl.startsWith('http')) {
+        if (img.dataset.triedProxy !== '1' && canProxyImg) {
           img.dataset.triedProxy = '1';
           state.preferImageProxy = true;
           try { sessionStorage.setItem(CONFIG.cacheKeys.preferImageProxy, '1'); } catch {}
@@ -2051,8 +2417,8 @@
 
       img.src = useProxyNow ? buildProxyUrl(originalUrl) : originalUrl;
 
-      // Si un CDN está bloqueado/lento por ISP, cambiar al proxy en 2.0s
-      if (!useProxyNow && CONFIG.proxyUrl && originalUrl.startsWith('http')) {
+      // Si un CDN de animeav1 está bloqueado/lento por ISP, cambiar al proxy en 2.0s
+      if (!useProxyNow && canProxyImg) {
         slowTimer = setTimeout(() => {
           if (!img.complete || img.naturalWidth === 0) {
             tryProxyFallback();
@@ -2088,8 +2454,9 @@
       }
     }
 
-    function renderLatestGrid(list) {
-      const grid = document.getElementById('latest-grid');
+    function renderLatestGrid(list, targetId = 'latest-grid') {
+      const grid = document.getElementById(targetId);
+      if (!grid) return;
       grid.innerHTML = '';
       if (!list.length) {
         grid.innerHTML = '<div class="state-box" style="grid-column:1/-1;">No hay episodios recientes disponibles ahora mismo.</div>';
@@ -2196,13 +2563,13 @@
     /* =========================================================================
        4. CACHÉ SWR INSTANTÁNEA, INICIO, SPOTLIGHT, ÚLTIMOS EPISODIOS, BÚSQUEDA Y FILTROS
        ========================================================================= */
-    function readSwr(key) {
+    function readSwr(key, maxAgeMs = CONFIG.cacheMaxAgeMs) {
       try {
         const raw = localStorage.getItem(key);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed.ts !== 'number' || !('data' in parsed)) return null;
-        if (Date.now() - parsed.ts > CONFIG.cacheMaxAgeMs) return null;
+        if (maxAgeMs > 0 && Date.now() - parsed.ts > maxAgeMs) return null;
         return parsed.data;
       } catch {
         return null;
@@ -2250,13 +2617,123 @@
         .join('|');
     }
 
+    /* =========================================================================
+       ARTE HD ANILIST (BANNERS Y PORTADAS DE ALTA RESOLUCIÓN CON CACHÉ LOCAL)
+       ========================================================================= */
+    const ART_CACHE_KEY = 'bymonta_cache_art_v1';
+    const ART_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
+    const artMemCache = new Map();
+
+    function readArtCache(key) {
+      if (!key) return null;
+      const norm = key.toLowerCase().trim();
+      if (artMemCache.has(norm)) return artMemCache.get(norm);
+      try {
+        const map = JSON.parse(localStorage.getItem(ART_CACHE_KEY) || '{}');
+        const entry = map?.[norm];
+        if (!entry || Date.now() - (entry.ts || 0) > ART_CACHE_TTL) return null;
+        artMemCache.set(norm, entry);
+        return entry;
+      } catch {
+        return null;
+      }
+    }
+
+    function writeArtCache(entries) {
+      try {
+        const map = JSON.parse(localStorage.getItem(ART_CACHE_KEY) || '{}');
+        const now = Date.now();
+        entries.forEach(({ key, banner, poster }) => {
+          if (!key) return;
+          const norm = key.toLowerCase().trim();
+          const val = { ts: now, banner: banner || '', poster: poster || '' };
+          map[norm] = val;
+          artMemCache.set(norm, val);
+        });
+        const trimmed = Object.fromEntries(
+          Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 60)
+        );
+        localStorage.setItem(ART_CACHE_KEY, JSON.stringify(trimmed));
+      } catch {}
+    }
+
+    async function prefetchSpotlightArtwork(spotlights) {
+      const missing = (spotlights || [])
+        .map((item, idx) => ({ idx, title: (item?.title || '').trim() }))
+        .filter(x => x.title && !readArtCache(x.title));
+      if (!missing.length) return;
+
+      const queryFields = missing
+        .map((m, i) => `m${i}: Page(perPage: 1) { media(search: ${JSON.stringify(m.title)}, type: ANIME) { bannerImage coverImage { extraLarge large } } }`)
+        .join('\n');
+      try {
+        const res = await fetchWithTimeout('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ query: `query {\n${queryFields}\n}` })
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        const data = json?.data || {};
+        const toSave = [];
+        missing.forEach((m, i) => {
+          const media = data[`m${i}`]?.media?.[0];
+          if (media) {
+            toSave.push({
+              key: m.title,
+              banner: media.bannerImage || '',
+              poster: media.coverImage?.extraLarge || media.coverImage?.large || ''
+            });
+          }
+        });
+        if (toSave.length) {
+          writeArtCache(toSave);
+          renderHero();
+        }
+      } catch {}
+    }
+
+    async function fetchHdArtwork(title, malId) {
+      const cacheKey = malId ? `mal:${malId}` : (title || '').trim();
+      const cached = readArtCache(cacheKey) || (title ? readArtCache(title) : null);
+      if (cached) return cached;
+      if (!cacheKey) return null;
+
+      try {
+        const query = malId
+          ? `query($id: Int) { Page(perPage: 1) { media(idMal: $id, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`
+          : `query($s: String) { Page(perPage: 1) { media(search: $s, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`;
+        const variables = malId ? { id: Number(malId) } : { s: title };
+        const res = await fetchWithTimeout('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ query, variables })
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        const media = json?.data?.Page?.media?.[0];
+        if (!media) return null;
+        const art = {
+          banner: media.bannerImage || '',
+          poster: media.coverImage?.extraLarge || media.coverImage?.large || ''
+        };
+        const toWrite = [{ key: cacheKey, ...art }];
+        if (title) toWrite.push({ key: title, ...art });
+        writeArtCache(toWrite);
+        return art;
+      } catch {
+        return null;
+      }
+    }
+
     function applyLatestEpisodesData(list, skipIfIdentical = false) {
       const next = Array.isArray(list) ? list : [];
       if (skipIfIdentical && state.latestEpisodes.length && getListSignature(state.latestEpisodes, true) === getListSignature(next, true)) {
         return;
       }
       state.latestEpisodes = next;
-      renderLatestGrid(next);
+      renderLatestGrid(next, 'latest-grid');
+      renderLatestGrid(next.slice(0, 12), 'home-latest-grid');
     }
 
     function applyPopularCatalogData(data, skipIfIdentical = false) {
@@ -2271,31 +2748,382 @@
       state.spotlights = media.slice(0, 6);
       renderHero();
       startHeroRotation();
+      prefetchSpotlightArtwork(state.spotlights);
+      populateW2gAnimeSelect();
+      renderCatalogGrid('home-popular-grid', state.catalogMedia.slice(0, 10));
       renderCatalogGrid('catalog-grid', state.catalogMedia);
       renderPagination('catalog-pagination', state.catalogPage, state.catalogFoundPages, state.catalogHasNext, (p) => applyFilters(p));
     }
 
     async function loadLatestEpisodes(opts = {}) {
       const silent = Boolean(opts.silent && state.latestEpisodes.length);
-      if (!silent) renderSkeletons('latest-grid', 8);
+      if (!silent) {
+        renderSkeletons('latest-grid', 12);
+        renderSkeletons('home-latest-grid', 12);
+      }
       try {
-        const res = await apiRequest('/api/list/latest-episodes');
+        const prefetched = !opts.force ? await window.__BYMONTA_PREFETCH__?.latest : null;
+        if (window.__BYMONTA_PREFETCH__) window.__BYMONTA_PREFETCH__.latest = null;
+        const res = prefetched && prefetched.success ? prefetched : await apiRequest('/api/list/latest-episodes');
         const list = Array.isArray(res.data) ? res.data : [];
         writeSwr(CONFIG.cacheKeys.latest, list);
         applyLatestEpisodesData(list, silent);
       } catch (err) {
         if (!silent) {
-          document.getElementById('latest-grid').innerHTML =
-            `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar los últimos episodios (${escapeHtml(err.message)}).</div>`;
+          const errHtml = `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar los últimos episodios (${escapeHtml(err.message)}).</div>`;
+          document.getElementById('latest-grid').innerHTML = errHtml;
+          const homePrev = document.getElementById('home-latest-grid');
+          if (homePrev) homePrev.innerHTML = errHtml;
         }
+      }
+    }
+
+    function renderLatestSeriesGrid() {
+      const grid = document.getElementById('latest-series-grid');
+      const sub = document.getElementById('latest-series-sub');
+      const moreBtn = document.getElementById('latest-load-more-btn');
+      if (!grid) return;
+      renderCatalogGrid('latest-series-grid', state.latestReleases);
+      if (sub) {
+        sub.textContent = state.latestReleases.length
+          ? `${state.latestReleases.length} animes recientes cargados en español`
+          : 'Más lanzamientos recientes del catálogo';
+      }
+      if (moreBtn) {
+        moreBtn.classList.toggle('hidden', !state.latestReleasesHasNext);
+        moreBtn.disabled = false;
+        moreBtn.textContent = 'Cargar más estrenos';
+      }
+    }
+
+    async function loadLatestReleases(force = false) {
+      if (state.latestReleasesLoaded && !force && state.latestReleases.length) return;
+      if (!state.latestReleases.length) {
+        const cached = readSwr(CONFIG.cacheKeys.latestReleases);
+        if (cached && Array.isArray(cached.items) && cached.items.length) {
+          state.latestReleases = cached.items;
+          state.latestReleasesPage = cached.page || 2;
+          state.latestReleasesHasNext = Boolean(cached.hasNextPage);
+          renderLatestSeriesGrid();
+        } else {
+          renderSkeletons('latest-series-grid', 12);
+        }
+      }
+      try {
+        const [p1, p2] = await Promise.all([
+          fetchCatalogByFilters('latest_released', 1, [], [], []),
+          fetchCatalogByFilters('latest_released', 2, [], [], [])
+        ]);
+        const seen = new Set();
+        const combined = [...(p1?.data?.media || []), ...(p2?.data?.media || [])].filter(item => {
+          const s = extractAnimeSlug(item);
+          if (!s || seen.has(s)) return false;
+          seen.add(s);
+          return true;
+        });
+        state.latestReleases = combined;
+        state.latestReleasesPage = 2;
+        state.latestReleasesHasNext = Boolean(p2?.data?.hasNextPage);
+        state.latestReleasesLoaded = true;
+        writeSwr(CONFIG.cacheKeys.latestReleases, {
+          items: combined,
+          page: 2,
+          hasNextPage: state.latestReleasesHasNext
+        });
+        renderLatestSeriesGrid();
+      } catch (err) {
+        if (!state.latestReleases.length) {
+          document.getElementById('latest-series-grid').innerHTML =
+            `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar más estrenos (${escapeHtml(err.message)}).</div>`;
+        }
+      }
+    }
+
+    async function loadMoreLatestReleases() {
+      const btn = document.getElementById('latest-load-more-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Cargando más animes...';
+      }
+      try {
+        const nextPage = (state.latestReleasesPage || 2) + 1;
+        const res = await fetchCatalogByFilters('latest_released', nextPage, [], [], []);
+        const incoming = Array.isArray(res?.data?.media) ? res.data.media : [];
+        const seen = new Set(state.latestReleases.map(x => extractAnimeSlug(x)));
+        incoming.forEach(item => {
+          const s = extractAnimeSlug(item);
+          if (s && !seen.has(s)) {
+            seen.add(s);
+            state.latestReleases.push(item);
+          }
+        });
+        state.latestReleasesPage = nextPage;
+        state.latestReleasesHasNext = Boolean(res?.data?.hasNextPage);
+        renderLatestSeriesGrid();
+      } catch {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Reintentar cargar más';
+        }
+      }
+    }
+
+    function refreshLatestView() {
+      loadLatestEpisodes({ force: true });
+      loadLatestReleases(true);
+    }
+
+    /* =========================================================================
+       CALENDARIO SEMANAL (LUNES - DOMINGO · MEJORES ANIMES GLOBALES DEL DÍA)
+       ========================================================================= */
+    const WEEKDAYS_ES = [
+      { dayIndex: 1, label: 'Lunes' },
+      { dayIndex: 2, label: 'Martes' },
+      { dayIndex: 3, label: 'Miércoles' },
+      { dayIndex: 4, label: 'Jueves' },
+      { dayIndex: 5, label: 'Viernes' },
+      { dayIndex: 6, label: 'Sábado' },
+      { dayIndex: 0, label: 'Domingo' }
+    ];
+
+    function groupWeeklySchedule(entries) {
+      const buckets = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+      const seen = new Set();
+      (Array.isArray(entries) ? entries : []).forEach(row => {
+        const m = row?.media;
+        if (!m || m.isAdult || !row.airingAt) return;
+        const pop = Number(m.popularity) || 0;
+        if (pop < 400) return;
+        const dayIdx = new Date(row.airingAt * 1000).getDay();
+        const key = `${dayIdx}:${m.id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        const score = typeof m.averageScore === 'number' && m.averageScore > 0 ? m.averageScore : null;
+        const romaji = (m.title?.romaji || '').trim();
+        const english = (m.title?.english || '').trim();
+        const title = english || romaji || 'Anime';
+        const rankScore = (score ?? 58) * 900 + pop;
+        buckets[dayIdx].push({
+          id: m.id,
+          malId: m.idMal || null,
+          title,
+          romaji: romaji || title,
+          episode: Number(row.episode) || 1,
+          airingAt: row.airingAt,
+          score,
+          popularity: pop,
+          format: m.format || 'TV',
+          cover: m.coverImage?.extraLarge || m.coverImage?.large || '',
+          genres: Array.isArray(m.genres) ? m.genres.slice(0, 3) : [],
+          rankScore
+        });
+      });
+
+      [0, 1, 2, 3, 4, 5, 6].forEach(d => {
+        buckets[d].sort((a, b) => b.rankScore - a.rankScore);
+        buckets[d] = buckets[d].slice(0, 18);
+      });
+      return buckets;
+    }
+
+    function renderWeekdayTabs() {
+      const box = document.getElementById('weekday-tabs');
+      if (!box) return;
+      const todayIdx = new Date().getDay();
+      box.innerHTML = '';
+      WEEKDAYS_ES.forEach(day => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.role = 'tab';
+        btn.className = `weekday-tab ${state.selectedDayIndex === day.dayIndex ? 'active' : ''}`;
+        btn.setAttribute('aria-selected', state.selectedDayIndex === day.dayIndex ? 'true' : 'false');
+        btn.onclick = () => selectScheduleDay(day.dayIndex);
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = day.label;
+        btn.appendChild(labelSpan);
+
+        if (day.dayIndex === todayIdx) {
+          const tag = document.createElement('span');
+          tag.className = 'weekday-today-tag';
+          tag.textContent = 'Hoy';
+          btn.appendChild(tag);
+        }
+        box.appendChild(btn);
+      });
+    }
+
+    function selectScheduleDay(dayIndex) {
+      state.selectedDayIndex = dayIndex;
+      renderWeekdayTabs();
+      renderScheduleDayGrid();
+    }
+
+    function formatLocalHour(unixSec) {
+      try {
+        return new Date(unixSec * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function renderScheduleDayGrid() {
+      const grid = document.getElementById('schedule-grid');
+      const meta = document.getElementById('schedule-day-meta');
+      if (!grid) return;
+
+      const dayInfo = WEEKDAYS_ES.find(d => d.dayIndex === state.selectedDayIndex) || WEEKDAYS_ES[0];
+      if (!state.scheduleBuckets) {
+        if (meta) meta.textContent = `Cargando estrenos de ${dayInfo.label}...`;
+        renderSkeletons('schedule-grid', 10);
+        return;
+      }
+
+      const items = state.scheduleBuckets[state.selectedDayIndex] || [];
+      if (meta) {
+        meta.textContent = `${dayInfo.label}: ${items.length} mejores animes programados (ordenados por nota y popularidad mundial)`;
+      }
+
+      grid.innerHTML = '';
+      if (!items.length) {
+        grid.innerHTML = `<div class="state-box" style="grid-column:1/-1;">No hay estrenos destacados listados para ${escapeHtml(dayInfo.label)} esta semana.</div>`;
+        return;
+      }
+
+      items.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'anime-card';
+        btn.setAttribute('aria-label', `${item.title} Episodio ${item.episode}`);
+        btn.onclick = () => openScheduledAnime(item);
+
+        const media = document.createElement('div');
+        media.className = 'card-media portrait';
+        media.appendChild(createMediaImage(item.cover, item.title, idx < 6));
+
+        const scrim = document.createElement('div');
+        scrim.className = 'card-scrim';
+        const scoreLabel = item.score ? `★ ${(item.score / 10).toFixed(1)}` : 'Top';
+        const hourStr = formatLocalHour(item.airingAt);
+        scrim.innerHTML = `<span class="tabular">${escapeHtml(scoreLabel)} · Ep. ${escapeHtml(item.episode)}</span><span class="tabular">${escapeHtml(hourStr)}</span>`;
+        media.appendChild(scrim);
+
+        const formatLabelMap = { TV: 'TV', ONA: 'ONA', OVA: 'OVA', SPECIAL: 'Especial', MOVIE: 'Película', TV_SHORT: 'Corto TV' };
+        const niceFormat = formatLabelMap[item.format] || item.format;
+        const body = document.createElement('div');
+        body.className = 'card-body';
+        const subParts = [
+          idx < 3 ? `#${idx + 1} del día` : niceFormat,
+          ...(item.genres.slice(0, 2))
+        ].filter(Boolean);
+        body.innerHTML = `
+          <div class="card-title">${escapeHtml(item.title)}</div>
+          <div class="card-meta">${escapeHtml(subParts.join(' · '))}</div>
+        `;
+
+        btn.appendChild(media);
+        btn.appendChild(body);
+        grid.appendChild(btn);
+      });
+    }
+
+    function normalizeTitleForMatch(str) {
+      return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    async function openScheduledAnime(item) {
+      if (!item) return;
+      const targets = [normalizeTitleForMatch(item.title), normalizeTitleForMatch(item.romaji)].filter(Boolean);
+      const localPool = [...state.catalogMedia, ...state.latestReleases, ...state.latestEpisodes];
+      const localMatch = localPool.find(x => {
+        const norm = normalizeTitleForMatch(x?.title);
+        return norm && targets.some(t => norm === t || norm.includes(t) || t.includes(norm));
+      });
+      if (localMatch) {
+        const slug = extractAnimeSlug(localMatch);
+        if (slug) {
+          await openAnimeBySlug(slug, null, false, { title: item.title, cover: item.cover });
+          return;
+        }
+      }
+
+      const searchTerm = (item.romaji || item.title || '').replace(/\bSeason\s*\d+\b/i, '').trim() || item.title;
+      state.searchQuery = searchTerm;
+      document.getElementById('search-input').value = searchTerm;
+      await runSearchPage(1);
+    }
+
+    async function loadWeeklySchedule(force = false) {
+      renderWeekdayTabs();
+      if (!force && state.scheduleBuckets) {
+        renderScheduleDayGrid();
+        return;
+      }
+
+      if (!force) {
+        const cached = readSwr(CONFIG.cacheKeys.schedule, CONFIG.scheduleCacheMaxAgeMs);
+        if (cached && typeof cached === 'object') {
+          state.scheduleBuckets = cached;
+          renderScheduleDayGrid();
+          return;
+        }
+      }
+
+      renderScheduleDayGrid();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const start = nowSec - 43200;
+      const end = start + 7 * 86400;
+      const query = `
+        query ($start: Int, $end: Int, $page: Int) {
+          Page(page: $page, perPage: 50) {
+            airingSchedules(airingAt_greater: $start, airingAt_lesser: $end, sort: TIME) {
+              airingAt
+              episode
+              media {
+                id
+                idMal
+                isAdult
+                popularity
+                averageScore
+                format
+                title { romaji english }
+                coverImage { extraLarge large }
+                genres
+              }
+            }
+          }
+        }
+      `;
+      try {
+        const responses = await Promise.all([1, 2, 3, 4].map(page =>
+          fetchWithTimeout('https://graphql.anilist.co', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ query, variables: { start, end, page } })
+          }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+        ));
+        const allRows = responses.flatMap(r => r?.data?.Page?.airingSchedules || []);
+        const grouped = groupWeeklySchedule(allRows);
+        state.scheduleBuckets = grouped;
+        writeSwr(CONFIG.cacheKeys.schedule, grouped);
+        renderScheduleDayGrid();
+      } catch (err) {
+        document.getElementById('schedule-grid').innerHTML =
+          `<div class="state-box" style="grid-column:1/-1;">No se pudo cargar el calendario semanal en este momento.</div>`;
       }
     }
 
     async function loadPopularSpotlightAndCatalog(opts = {}) {
       const silent = Boolean(opts.silent && state.catalogMedia.length);
-      if (!silent) renderSkeletons('catalog-grid', 12);
+      if (!silent) {
+        renderSkeletons('catalog-grid', 12);
+        renderSkeletons('home-popular-grid', 10);
+      }
       try {
-        const res = await fetchCatalogByFilters('popular', 1, [], [], []);
+        const prefetched = !opts.force ? await window.__BYMONTA_PREFETCH__?.popular : null;
+        if (window.__BYMONTA_PREFETCH__) window.__BYMONTA_PREFETCH__.popular = null;
+        const res = prefetched && prefetched.success ? prefetched : await fetchCatalogByFilters('popular', 1, [], [], []);
         const data = res.data || {};
         writeSwr(CONFIG.cacheKeys.popular, data);
         applyPopularCatalogData(data, silent);
@@ -2303,8 +3131,10 @@
         if (!silent) {
           document.getElementById('hero-title').textContent = 'BY_MONTA — Catálogo en Español';
           document.getElementById('hero-desc').textContent = 'Explora episodios y series desde AnimeAV1 API.';
-          document.getElementById('catalog-grid').innerHTML =
-            `<div class="state-box" style="grid-column:1/-1;">Error cargando el catálogo (${escapeHtml(err.message)}).</div>`;
+          const errHtml = `<div class="state-box" style="grid-column:1/-1;">Error cargando el catálogo (${escapeHtml(err.message)}).</div>`;
+          document.getElementById('catalog-grid').innerHTML = errHtml;
+          const homePop = document.getElementById('home-popular-grid');
+          if (homePop) homePop.innerHTML = errHtml;
         }
       }
     }
@@ -2312,10 +3142,15 @@
     function renderHero() {
       if (!state.spotlights.length) return;
       const item = state.spotlights[state.heroIndex];
+      const art = readArtCache(item.title || '');
+      const bgSrc = art?.banner || item.cover || '';
+      const posterSrc = art?.poster || item.cover || '';
+
       const bg = document.getElementById('hero-bg');
       bg.fetchPriority = 'high';
       bg.classList.remove('loaded');
-      applyResilientImage(bg, item.cover || '', item.title || 'Destacado', () => {
+      bg.classList.toggle('has-banner', Boolean(art?.banner));
+      applyResilientImage(bg, bgSrc, item.title || 'Destacado', () => {
         bg.classList.remove('loaded');
       });
       const prevOnload = bg.onload;
@@ -2323,6 +3158,20 @@
         if (prevOnload) prevOnload.call(this);
         bg.classList.add('loaded');
       };
+      if (bg.complete && bg.naturalWidth > 0) {
+        bg.classList.add('loaded');
+      }
+
+      const heroPoster = document.getElementById('hero-poster');
+      if (heroPoster) {
+        heroPoster.fetchPriority = 'high';
+        applyResilientImage(heroPoster, posterSrc, item.title || 'Carátula', () => {
+          if (posterSrc !== item.cover && item.cover) {
+            applyResilientImage(heroPoster, item.cover, item.title || 'Carátula');
+          }
+        });
+      }
+
       document.getElementById('hero-kicker').textContent = `Destacado #${state.heroIndex + 1} · Popular en español`;
       document.getElementById('hero-title').textContent = item.title || '';
       document.getElementById('hero-meta').textContent = `${item.type || 'TV Anime'} · Subtitulado al español`;
@@ -2365,12 +3214,9 @@
     }
 
     async function runSearchPage(page = 1) {
-      const section = document.getElementById('search-results-section');
       const titleEl = document.getElementById('search-results-title');
       const subEl = document.getElementById('search-results-sub');
-      section.classList.remove('hidden');
-      document.getElementById('home-view').classList.remove('hidden');
-      document.getElementById('watch-view').classList.add('hidden');
+      switchTab('search', { skipHash: false });
 
       titleEl.textContent = `Resultados para "${state.searchQuery}"`;
       subEl.textContent = 'Buscando en el catálogo...';
@@ -2387,7 +3233,6 @@
         subEl.textContent = `${media.length} resultados en esta página · Página ${state.searchPage} de ${state.searchFoundPages}`;
         renderCatalogGrid('search-grid', media);
         renderPagination('search-pagination', state.searchPage, state.searchFoundPages, state.searchHasNext, (p) => runSearchPage(p));
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (err) {
         subEl.textContent = 'No se encontraron coincidencias.';
         document.getElementById('search-grid').innerHTML =
@@ -2397,9 +3242,9 @@
     }
 
     function clearSearch() {
-      document.getElementById('search-results-section').classList.add('hidden');
       document.getElementById('search-input').value = '';
       state.searchQuery = '';
+      switchTab('home');
     }
 
     /* FILTROS (POST /api/search/by-filter) */
@@ -2529,10 +3374,23 @@
       document.getElementById('detail-synopsis').textContent = preview?.synopsis || 'Cargando sinopsis en español...';
       const poster = document.getElementById('detail-poster');
       if (preview?.cover) {
-        applyResilientImage(poster, preview.cover, previewTitle);
+        const upgradedCover = preview.cover.replace('/thumbnails/', '/covers/');
+        const cachedArt = readArtCache(previewTitle);
+        const initialPoster = cachedArt?.poster || upgradedCover;
+        applyResilientImage(poster, initialPoster, previewTitle, () => {
+          if (initialPoster !== preview.cover) {
+            applyResilientImage(poster, preview.cover, previewTitle);
+          }
+        });
       } else {
         poster.removeAttribute('src');
       }
+    }
+
+    function hideAllMainTabs() {
+      ['tab-home', 'tab-latest', 'tab-schedule', 'tab-explore', 'tab-search', 'tab-w2g', 'watch-view'].forEach(id => {
+        document.getElementById(id)?.classList.add('hidden');
+      });
     }
 
     async function openAnimeBySlug(slug, requestedEpisode = null, skipBroadcast = false, previewMeta = null) {
@@ -2546,7 +3404,7 @@
       state.currentAnime = null;
       state.sources = [];
 
-      document.getElementById('home-view').classList.add('hidden');
+      hideAllMainTabs();
       document.getElementById('watch-view').classList.remove('hidden');
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -2563,7 +3421,7 @@
       const cachedDetail = readAnimeCache(slug);
       if (cachedDetail) {
         state.currentAnime = cachedDetail;
-        renderAnimeDetailSidebar(cachedDetail);
+        renderAnimeDetailSidebar(cachedDetail, loadId);
         updateFavoriteButtonUI();
         const cachedEpisodes = Array.isArray(cachedDetail.episodes) ? cachedDetail.episodes : [];
         const initialEp = requestedEpisode != null
@@ -2578,7 +3436,7 @@
           if (loadId !== state.activeLoadId || !res?.data) return;
           writeAnimeCache(slug, res.data);
           state.currentAnime = res.data;
-          renderAnimeDetailSidebar(res.data);
+          renderAnimeDetailSidebar(res.data, loadId);
           updateFavoriteButtonUI();
           renderEpisodesList();
         }).catch(() => {});
@@ -2594,7 +3452,7 @@
 
         writeAnimeCache(slug, detail);
         state.currentAnime = detail;
-        renderAnimeDetailSidebar(detail);
+        renderAnimeDetailSidebar(detail, loadId);
         updateFavoriteButtonUI();
 
         const episodes = Array.isArray(detail.episodes) ? detail.episodes : [];
@@ -2614,9 +3472,24 @@
       }
     }
 
-    function renderAnimeDetailSidebar(detail) {
+    function renderAnimeDetailSidebar(detail, loadId = state.activeLoadId) {
       const poster = document.getElementById('detail-poster');
-      applyResilientImage(poster, detail.cover || '', detail.title || 'Portada');
+      const cachedArt = readArtCache(detail.malId ? `mal:${detail.malId}` : detail.title);
+      const bestCover = cachedArt?.poster || detail.cover || '';
+      applyResilientImage(poster, bestCover, detail.title || 'Portada', () => {
+        if (bestCover !== detail.cover && detail.cover) {
+          applyResilientImage(poster, detail.cover, detail.title || 'Portada');
+        }
+      });
+      if (!cachedArt?.poster && (detail.title || detail.malId)) {
+        fetchHdArtwork(detail.title, detail.malId).then(art => {
+          if (art?.poster && loadId === state.activeLoadId && state.currentSlug === detail.slug) {
+            applyResilientImage(poster, art.poster, detail.title || 'Portada', () => {
+              if (detail.cover) applyResilientImage(poster, detail.cover, detail.title || 'Portada');
+            });
+          }
+        });
+      }
 
       document.getElementById('detail-title').textContent = detail.title || 'Sin título';
       const altTitles = Array.isArray(detail.alternative_titles) ? detail.alternative_titles.filter(Boolean) : [];
@@ -2952,7 +3825,7 @@
       }
     }
 
-    function playInNativeVideo(streamUrl, triedProxy = false) {
+    async function playInNativeVideo(streamUrl, triedProxy = false) {
       const video = document.getElementById('native-video');
       const iframe = document.getElementById('anime-iframe');
       const overlay = document.getElementById('player-overlay');
@@ -2967,6 +3840,12 @@
 
       destroyHls();
       const effectiveUrl = triedProxy ? buildProxyUrl(streamUrl) : streamUrl;
+
+      if (isHlsUrl(streamUrl)) {
+        try {
+          await ensureExternalScript('https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', () => typeof Hls !== 'undefined');
+        } catch {}
+      }
 
       if (isHlsUrl(streamUrl) && typeof Hls !== 'undefined' && Hls.isSupported()) {
         const hls = new Hls({ enableWorker: true });
@@ -3213,23 +4092,143 @@
     /* =========================================================================
        8. NAVEGACIÓN & HISTORIAL (CONTINUAR VIENDO)
        ========================================================================= */
-    function goHome() {
+    function stopPlayerPlayback() {
       destroyHls();
       const video = document.getElementById('native-video');
-      video.pause();
-      video.removeAttribute('src');
-      document.getElementById('anime-iframe').src = 'about:blank';
-      document.getElementById('watch-view').classList.add('hidden');
-      document.getElementById('home-view').classList.remove('hidden');
-      renderFavorites();
-      renderContinueWatching();
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+      }
+      const iframe = document.getElementById('anime-iframe');
+      if (iframe) iframe.src = 'about:blank';
     }
 
-    function scrollToSection(id) {
-      if (document.getElementById('home-view').classList.contains('hidden')) {
-        goHome();
+    function switchTab(tab = 'home', opts = {}) {
+      stopPlayerPlayback();
+      hideAllMainTabs();
+
+      const tabMap = {
+        home: { view: 'tab-home', nav: 'nav-home', hash: '#inicio' },
+        latest: { view: 'tab-latest', nav: 'nav-latest', hash: '#ultimos' },
+        schedule: { view: 'tab-schedule', nav: 'nav-schedule', hash: '#calendario' },
+        explore: { view: 'tab-explore', nav: 'nav-explore', hash: '#explorar' },
+        w2g: { view: 'tab-w2g', nav: 'nav-w2g', hash: '#watch2together' },
+        search: { view: 'tab-search', nav: 'nav-explore', hash: '#buscar' }
+      };
+
+      const target = tabMap[tab] || tabMap.home;
+      document.getElementById(target.view)?.classList.remove('hidden');
+
+      ['nav-home', 'nav-latest', 'nav-schedule', 'nav-explore', 'nav-w2g'].forEach(id => {
+        document.getElementById(id)?.classList.toggle('active', id === target.nav);
+      });
+
+      if (tab === 'home') {
+        renderFavorites();
+        renderContinueWatching();
+      } else if (tab === 'latest') {
+        loadLatestReleases();
+      } else if (tab === 'schedule') {
+        loadWeeklySchedule();
+      } else if (tab === 'w2g') {
+        syncW2gHubUI();
       }
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+      if (!opts.skipHash) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('slug');
+        url.searchParams.delete('ep');
+        if (!state.roomId) url.searchParams.delete('room');
+        url.hash = target.hash;
+        window.history.replaceState({}, '', url.toString());
+      }
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function goHome() {
+      switchTab('home');
+    }
+
+    function populateW2gAnimeSelect() {
+      const select = document.getElementById('w2g-anime-select');
+      if (!select) return;
+      const seen = new Set();
+      const items = [...state.spotlights, ...state.catalogMedia].filter(x => {
+        const s = extractAnimeSlug(x);
+        if (!s || seen.has(s)) return false;
+        seen.add(s);
+        return true;
+      }).slice(0, 15);
+      select.innerHTML = items.map(x => `<option value="${escapeHtml(extractAnimeSlug(x))}">${escapeHtml(x.title)}</option>`).join('');
+    }
+
+    function syncW2gHubUI() {
+      populateW2gAnimeSelect();
+      const activeCard = document.getElementById('w2g-active-card');
+      const activeText = document.getElementById('w2g-active-text');
+      if (!activeCard) return;
+      if (state.roomId) {
+        activeCard.classList.remove('hidden');
+        if (activeText) activeText.textContent = `Sala activa: ${state.roomId}`;
+      } else {
+        activeCard.classList.add('hidden');
+      }
+    }
+
+    async function startRoomFromHub() {
+      const slug = document.getElementById('w2g-anime-select')?.value || extractAnimeSlug(state.spotlights[0]);
+      if (slug) {
+        await openAnimeBySlug(slug, null, true);
+      }
+      await createOrCopyRoom();
+    }
+
+    async function joinRoomFromHub(e) {
+      e.preventDefault();
+      const raw = (document.getElementById('w2g-join-input')?.value || '').trim();
+      if (!raw) {
+        showToast('Introduce un enlace o código de sala');
+        return;
+      }
+      let roomId = '';
+      let slug = '';
+      let ep = 1;
+      try {
+        if (/^https?:\/\//i.test(raw)) {
+          const u = new URL(raw);
+          roomId = (u.searchParams.get('room') || '').trim();
+          slug = (u.searchParams.get('slug') || '').trim();
+          ep = Math.max(1, parseInt(u.searchParams.get('ep') || '1', 10) || 1);
+        } else {
+          roomId = raw.replace(/[^a-zA-Z0-9_-]/g, '');
+        }
+      } catch {
+        roomId = raw.replace(/[^a-zA-Z0-9_-]/g, '');
+      }
+      if (!roomId) {
+        showToast('Código o enlace de sala no válido');
+        return;
+      }
+      state.isHost = false;
+      activateRoomUI(roomId);
+      initPeer(roomId, false);
+      appendSystemMsg(`Conectando a la sala ${roomId}...`);
+      const targetSlug = slug || extractAnimeSlug(state.spotlights[0]);
+      if (targetSlug) {
+        await openAnimeBySlug(targetSlug, ep, true);
+      } else {
+        returnToActiveRoom();
+      }
+    }
+
+    function returnToActiveRoom() {
+      if (state.currentSlug) {
+        hideAllMainTabs();
+        document.getElementById('watch-view')?.classList.remove('hidden');
+      } else if (state.spotlights.length) {
+        openAnimeBySlug(extractAnimeSlug(state.spotlights[0]), 1, true);
+      }
     }
 
     function getCloudState() {
@@ -3645,7 +4644,13 @@
       }
     }
 
-    function initPeer(roomId, asHost) {
+    async function initPeer(roomId, asHost) {
+      try {
+        await ensureExternalScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', () => typeof Peer !== 'undefined');
+      } catch {
+        showToast('No se pudo cargar PeerJS para Watch2Together');
+        return;
+      }
       if (typeof Peer === 'undefined') return;
       state.peer = new Peer(asHost ? roomId : undefined);
       state.peer.on('open', () => {
@@ -3798,14 +4803,14 @@
       updateFavoriteButtonUI();
     });
 
-    window.addEventListener('DOMContentLoaded', async () => {
+    async function bootApp() {
       initFiltersUI();
       updateFilterSummary();
       syncAuthUI();
       renderFavorites();
       renderContinueWatching();
 
-      // Hidratación instantánea desde caché SWR (<20ms) mientras se refresca en segundo plano
+      // Hidratación instantánea desde caché SWR (<10ms) mientras se refresca en segundo plano
       const cachedLatest = readSwr(CONFIG.cacheKeys.latest);
       const cachedPopular = readSwr(CONFIG.cacheKeys.popular);
       const hasLatestCache = Array.isArray(cachedLatest) && cachedLatest.length > 0;
@@ -3825,6 +4830,21 @@
         appendSystemMsg(`Conectando a la sala ${room}...`);
       }
 
+      const resolveTabFromHash = () => {
+        const h = (window.location.hash || '').toLowerCase().replace(/^#/, '');
+        if (h === 'ultimos' || h === 'latest') return 'latest';
+        if (h === 'calendario' || h === 'horario' || h === 'schedule') return 'schedule';
+        if (h === 'explorar' || h === 'explore') return 'explore';
+        if (h === 'watch2together' || h === 'w2g') return 'w2g';
+        return 'home';
+      };
+
+      window.addEventListener('hashchange', () => {
+        if (!new URLSearchParams(window.location.search).get('slug')) {
+          switchTab(resolveTabFromHash(), { skipHash: true });
+        }
+      });
+
       if (slug) {
         await Promise.all([
           openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true),
@@ -3832,12 +4852,22 @@
           loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
         ]);
       } else {
+        const initialTab = resolveTabFromHash();
+        if (initialTab !== 'home') {
+          switchTab(initialTab, { skipHash: true });
+        }
         await Promise.all([
           loadLatestEpisodes({ silent: hasLatestCache }),
           loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
         ]);
       }
-    });
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootApp);
+    } else {
+      bootApp();
+    }
   </script>
 </body>
 </html>

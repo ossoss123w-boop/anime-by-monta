@@ -13,6 +13,11 @@ import {
   readSwrCache,
   writeSwrCache,
   upsertBoundedCacheMap,
+  preferCoverOverThumbnail,
+  resolveRouteTab,
+  extractRoomInvite,
+  WEEKDAYS_ES,
+  groupAndRankWeeklySchedule,
 } from './kuroCore';
 
 test('extractAnimeSlug strips episode suffix from latest-episodes items', () => {
@@ -144,4 +149,110 @@ test('SWR cache helpers store, read within TTL, expire cleanly, and cap LRU entr
   const saved = JSON.parse(mem.get('anime_map') || '{}');
   assert.deepEqual(Object.keys(saved).sort(), ['b', 'c']);
 });
+
+test('preferCoverOverThumbnail upgrades episode thumbnail path to portrait cover path', () => {
+  assert.equal(
+    preferCoverOverThumbnail('https://cdn.animeav1.com/thumbnails/4491.jpg'),
+    'https://cdn.animeav1.com/covers/4491.jpg'
+  );
+  assert.equal(
+    preferCoverOverThumbnail('https://cdn.animeav1.com/covers/171.jpg'),
+    'https://cdn.animeav1.com/covers/171.jpg'
+  );
+});
+
+test('resolveRouteTab maps Spanish and English hashes to app views', () => {
+  assert.equal(resolveRouteTab('#ultimos'), 'latest');
+  assert.equal(resolveRouteTab('#calendario'), 'schedule');
+  assert.equal(resolveRouteTab('#explorar'), 'explore');
+  assert.equal(resolveRouteTab('#watch2together'), 'w2g');
+  assert.equal(resolveRouteTab('#buscar'), 'search');
+  assert.equal(resolveRouteTab('#inicio'), 'home');
+  assert.equal(resolveRouteTab(''), 'home');
+});
+
+test('groupAndRankWeeklySchedule groups by weekday, filters adult/low-pop, deduplicates, and ranks top global anime first', () => {
+  assert.equal(WEEKDAYS_ES.length, 7);
+  assert.equal(WEEKDAYS_ES[0].label, 'Lunes');
+  assert.equal(WEEKDAYS_ES[6].label, 'Domingo');
+
+  const sample = [
+    {
+      airingAt: 1000,
+      episode: 5,
+      media: {
+        id: 1,
+        isAdult: false,
+        popularity: 12000,
+        averageScore: 70,
+        title: { romaji: 'Mid Show', english: 'Mid Show' },
+        coverImage: { extraLarge: 'https://img/1.jpg' },
+      },
+    },
+    {
+      airingAt: 1000,
+      episode: 9,
+      media: {
+        id: 2,
+        isAdult: false,
+        popularity: 110000,
+        averageScore: 88,
+        title: { romaji: 'Top Hit', english: 'Top Hit Global' },
+        coverImage: { extraLarge: 'https://img/2.jpg' },
+      },
+    },
+    {
+      airingAt: 1000,
+      episode: 10,
+      media: {
+        id: 2,
+        isAdult: false,
+        popularity: 110000,
+        averageScore: 88,
+        title: { romaji: 'Top Hit', english: 'Top Hit Global' },
+      },
+    },
+    {
+      airingAt: 1000,
+      episode: 1,
+      media: {
+        id: 3,
+        isAdult: true,
+        popularity: 50000,
+        averageScore: 90,
+        title: { romaji: 'Adult Filter' },
+      },
+    },
+    {
+      airingAt: 2000,
+      episode: 3,
+      media: {
+        id: 4,
+        isAdult: false,
+        popularity: 200,
+        averageScore: 95,
+        title: { romaji: 'Obscure' },
+      },
+    },
+  ];
+
+  // Deterministic fake getDayFn: airingAt 1000 -> Monday (1), 2000 -> Friday (5)
+  const grouped = groupAndRankWeeklySchedule(sample, (sec) => (sec === 1000 ? 1 : 5), 10);
+  assert.equal(grouped[1].length, 2);
+  assert.equal(grouped[1][0].title, 'Top Hit Global');
+  assert.equal(grouped[1][1].title, 'Mid Show');
+  assert.equal(grouped[5].length, 0);
+});
+
+test('extractRoomInvite parses both full Watch2Together invite URLs and raw room IDs', () => {
+  assert.deepEqual(
+    extractRoomInvite('https://anime-by-monta.ossoss123w.workers.dev/?room=bymonta-ab12cd&slug=shingeki-no-kyojin&ep=5'),
+    { roomId: 'bymonta-ab12cd', slug: 'shingeki-no-kyojin', ep: 5 }
+  );
+  assert.deepEqual(
+    extractRoomInvite('bymonta-xy99zz'),
+    { roomId: 'bymonta-xy99zz', slug: '', ep: 1 }
+  );
+});
+
 
