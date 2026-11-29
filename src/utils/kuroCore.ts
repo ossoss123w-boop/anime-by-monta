@@ -269,6 +269,39 @@ export interface ArabicWorkerResult {
   error?: string;
 }
 
+export interface ArabicServerSource {
+  label: string;
+  url: string;
+  mode: 'video' | 'iframe';
+  isDirect: boolean;
+}
+
+export function normalizeArabicServerList(data: any): ArabicServerSource[] {
+  const candidates = [
+    ...(Array.isArray(data?.servers) ? data.servers : []),
+    ...(Array.isArray(data?.embeds) ? data.embeds : []),
+    ...(Array.isArray(data?.streams) ? data.streams : []),
+    ...(Array.isArray(data?.items) ? data.items : []),
+  ];
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < candidates.length; i++) {
+    const row = candidates[i];
+    const url = typeof row === 'string' ? row.trim() : typeof row?.url === 'string' ? row.url.trim() : '';
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const direct = isDirectVideoUrl(url);
+    const rawName = (typeof row === 'object' && (row.name || row.server || row.title || row.label)) || `AR Servidor #${out.length + 1}`;
+    out.push({
+      label: `${String(rawName).trim()} (AR)`,
+      url,
+      mode: direct ? 'video' : 'iframe',
+      isDirect: direct,
+    });
+  }
+  return out;
+}
+
 /**
  * Fetches latest or search results from the Arabic Cloudflare Worker
  * without blocking or throwing on empty [] responses.
@@ -279,7 +312,7 @@ export async function fetchArabicWorker(
 ): Promise<ArabicWorkerResult> {
   const base = (workerBaseUrl || DEFAULT_ARABIC_WORKER_URL).replace(/\/+$/, '');
   const q = (options.query || '').trim();
-  const timeoutMs = options.timeoutMs || 7000;
+  const timeoutMs = options.timeoutMs || 5000;
   const endpoint = q
     ? `${base}/search?q=${encodeURIComponent(q)}`
     : `${base}/latest`;
@@ -337,3 +370,146 @@ export async function fetchArabicWorker(
     clearTimeout(timer);
   }
 }
+
+export function preferCoverOverThumbnail(url: string | null | undefined): string {
+  if (!url || typeof url !== 'string') return '';
+  return url.replace('/thumbnails/', '/covers/');
+}
+
+export type AppTab = 'home' | 'latest' | 'schedule' | 'explore' | 'w2g' | 'search';
+
+export function resolveRouteTab(hash: string | null | undefined): AppTab {
+  const clean = (hash || '').trim().toLowerCase().replace(/^#/, '');
+  if (clean === 'ultimos' || clean === 'latest') return 'latest';
+  if (clean === 'calendario' || clean === 'horario' || clean === 'schedule') return 'schedule';
+  if (clean === 'explorar' || clean === 'explore') return 'explore';
+  if (clean === 'watch2together' || clean === 'w2g') return 'w2g';
+  if (clean === 'buscar' || clean === 'search') return 'search';
+  return 'home';
+}
+
+export interface AiringScheduleEntry {
+  airingAt: number;
+  episode: number;
+  media: {
+    id: number;
+    idMal?: number | null;
+    isAdult?: boolean | null;
+    popularity?: number | null;
+    averageScore?: number | null;
+    format?: string | null;
+    episodes?: number | null;
+    title?: { romaji?: string | null; english?: string | null } | null;
+    coverImage?: { extraLarge?: string | null; large?: string | null } | null;
+    genres?: string[] | null;
+  } | null;
+}
+
+export interface RankedScheduleItem {
+  id: number;
+  malId: number | null;
+  title: string;
+  romaji: string;
+  episode: number;
+  airingAt: number;
+  score: number | null;
+  popularity: number;
+  format: string;
+  cover: string;
+  genres: string[];
+  rankScore: number;
+}
+
+export const WEEKDAYS_ES = [
+  { dayIndex: 1, key: 'lunes', label: 'Lunes' },
+  { dayIndex: 2, key: 'martes', label: 'Martes' },
+  { dayIndex: 3, key: 'miercoles', label: 'Miércoles' },
+  { dayIndex: 4, key: 'jueves', label: 'Jueves' },
+  { dayIndex: 5, key: 'viernes', label: 'Viernes' },
+  { dayIndex: 6, key: 'sabado', label: 'Sábado' },
+  { dayIndex: 0, key: 'domingo', label: 'Domingo' },
+] as const;
+
+export function groupAndRankWeeklySchedule(
+  entries: AiringScheduleEntry[] | null | undefined,
+  getDayFn: (airingAtSec: number) => number = (sec) => new Date(sec * 1000).getDay(),
+  maxPerDay = 18
+): Record<number, RankedScheduleItem[]> {
+  const buckets: Record<number, RankedScheduleItem[]> = {
+    0: [],
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+    6: [],
+  };
+  const seen = new Set<string>();
+
+  for (const row of Array.isArray(entries) ? entries : []) {
+    const m = row?.media;
+    if (!m || m.isAdult || !row.airingAt) continue;
+    const pop = Number(m.popularity) || 0;
+    if (pop < 400) continue;
+
+    const dayIdx = getDayFn(row.airingAt);
+    if (!(dayIdx in buckets)) continue;
+
+    const dedupeKey = `${dayIdx}:${m.id}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const score = typeof m.averageScore === 'number' && m.averageScore > 0 ? m.averageScore : null;
+    const romaji = (m.title?.romaji || '').trim();
+    const english = (m.title?.english || '').trim();
+    const title = english || romaji || 'Anime';
+    const rankScore = (score ?? 58) * 900 + pop;
+
+    buckets[dayIdx].push({
+      id: m.id,
+      malId: m.idMal ?? null,
+      title,
+      romaji: romaji || title,
+      episode: Number(row.episode) || 1,
+      airingAt: row.airingAt,
+      score,
+      popularity: pop,
+      format: m.format || 'TV',
+      cover: m.coverImage?.extraLarge || m.coverImage?.large || '',
+      genres: Array.isArray(m.genres) ? m.genres.slice(0, 3) : [],
+      rankScore,
+    });
+  }
+
+  for (const d of [0, 1, 2, 3, 4, 5, 6]) {
+    buckets[d].sort((a, b) => b.rankScore - a.rankScore);
+    if (maxPerDay > 0 && buckets[d].length > maxPerDay) {
+      buckets[d] = buckets[d].slice(0, maxPerDay);
+    }
+  }
+
+  return buckets;
+}
+
+export function extractRoomInvite(input: string | null | undefined): {
+  roomId: string;
+  slug: string;
+  ep: number;
+} {
+  const raw = (input || '').trim();
+  if (!raw) return { roomId: '', slug: '', ep: 1 };
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const u = new URL(raw);
+      const roomId = (u.searchParams.get('room') || '').trim();
+      const slug = (u.searchParams.get('slug') || '').trim();
+      const epNum = parseInt(u.searchParams.get('ep') || '1', 10);
+      return { roomId, slug, ep: Number.isFinite(epNum) && epNum > 0 ? epNum : 1 };
+    }
+  } catch {
+    // Fall through to raw room ID check
+  }
+  const cleanId = raw.replace(/[^a-zA-Z0-9_-]/g, '');
+  return { roomId: cleanId, slug: '', ep: 1 };
+}
+

@@ -18,6 +18,7 @@ import {
   extractRoomInvite,
   WEEKDAYS_ES,
   groupAndRankWeeklySchedule,
+  normalizeArabicServerList,
 } from './kuroCore';
 
 test('extractAnimeSlug strips episode suffix from latest-episodes items', () => {
@@ -253,6 +254,24 @@ test('extractRoomInvite parses both full Watch2Together invite URLs and raw room
     extractRoomInvite('bymonta-xy99zz'),
     { roomId: 'bymonta-xy99zz', slug: '', ep: 1 }
   );
+});
+
+test('normalizeArabicServerList extracts Arabic embed & direct video sources safely without breaking on empty payloads', () => {
+  assert.deepEqual(normalizeArabicServerList({ items: [], count: 0 }), []);
+  const parsed = normalizeArabicServerList({
+    servers: [
+      { name: 'WitAnime HD', url: 'https://cdn.example.com/ar-ep1.mp4' },
+      { server: 'StreamWish', url: 'https://streamwish.example.com/e/1234' },
+      { name: 'Duplicate', url: 'https://cdn.example.com/ar-ep1.mp4' },
+    ],
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].label, 'WitAnime HD (AR)');
+  assert.equal(parsed[0].mode, 'video');
+  assert.equal(parsed[0].isDirect, true);
+  assert.equal(parsed[1].label, 'StreamWish (AR)');
+  assert.equal(parsed[1].mode, 'iframe');
+  assert.equal(parsed[1].isDirect, false);
 });
 
 

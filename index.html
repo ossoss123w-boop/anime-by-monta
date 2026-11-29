@@ -222,18 +222,57 @@
       display: flex;
       align-items: center;
       flex: 1;
-      max-width: 380px;
-      min-width: 200px;
+      max-width: 470px;
+      min-width: 220px;
+      gap: 0.35rem;
       background: rgba(255, 255, 255, 0.05);
       border: 1px solid var(--border-hairline);
       border-radius: 999px;
-      padding: 0.22rem 0.28rem 0.22rem 0.95rem;
+      padding: 0.22rem 0.28rem 0.22rem 0.35rem;
       transition: border-color 0.18s var(--ease-out), background 0.18s var(--ease-out);
     }
 
     .search-form:focus-within {
       border-color: var(--accent);
       background: rgba(255, 255, 255, 0.08);
+    }
+
+    .provider-toggle {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(11, 12, 18, 0.65);
+      border: 1px solid var(--border-hairline);
+      border-radius: 999px;
+      padding: 2px;
+      flex-shrink: 0;
+    }
+
+    .provider-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      padding: 0.26rem 0.55rem;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s var(--ease-out), color 0.15s var(--ease-out);
+    }
+
+    .provider-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .provider-btn.active {
+      background: var(--accent);
+      color: #0b0c12;
+    }
+
+    .provider-btn.active-ar {
+      background: #34d399;
+      color: #071310;
     }
 
     .search-form input {
@@ -243,6 +282,7 @@
       border: none;
       color: var(--text-primary);
       font-size: 0.88rem;
+      padding-left: 0.35rem;
       outline: none;
     }
 
@@ -1086,6 +1126,76 @@
       gap: 0.75rem;
     }
 
+    .servers-dual {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 0.75rem;
+      align-items: start;
+    }
+
+    .server-col {
+      background: rgba(11, 12, 18, 0.45);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 0.65rem 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      min-width: 0;
+    }
+
+    .server-col.ar-col {
+      border-color: rgba(52, 211, 153, 0.25);
+      background: rgba(52, 211, 153, 0.04);
+    }
+
+    .btn-ar-active {
+      background: #34d399;
+      border-color: #34d399;
+      color: #071310;
+      font-weight: 700;
+    }
+
+    .btn-ar-active:hover:not(:disabled) {
+      background: #4ade80;
+      border-color: #4ade80;
+    }
+
+    .ar-manual-form {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      padding-top: 0.2rem;
+    }
+
+    .ar-manual-form input {
+      flex: 1;
+      min-width: 170px;
+      min-height: 34px;
+      background: rgba(11, 12, 18, 0.72);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      color: var(--text-primary);
+      padding: 0.3rem 0.6rem;
+      font-size: 0.78rem;
+    }
+
+    .ar-notice-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      background: rgba(52, 211, 153, 0.08);
+      border: 1px solid rgba(52, 211, 153, 0.26);
+      border-radius: var(--radius-md);
+      padding: 0.7rem 0.95rem;
+      margin-bottom: 1rem;
+      font-size: 0.84rem;
+      color: #d1fae5;
+    }
+
     .control-group {
       display: flex;
       align-items: center;
@@ -1429,6 +1539,7 @@
       .nav-links::-webkit-scrollbar { display: none; }
       .nav-link { font-size: 0.82rem; }
       .search-form { min-width: 0; max-width: none; width: 100%; }
+      .servers-dual { grid-template-columns: 1fr; }
       main { padding: 1rem; }
       .hero { min-height: 360px; padding: 1.4rem 1.4rem 4.4rem; }
       .hero-poster-wrap { display: none; }
@@ -1465,6 +1576,10 @@
         </div>
 
         <form class="search-form" onsubmit="handleSearch(event)">
+          <div class="provider-toggle" role="group" aria-label="Idioma y fuente de anime">
+            <button type="button" id="provider-btn-es" class="provider-btn active" onclick="setProviderMode('ES')" title="Proveedor principal Español (AnimeAV1)">ES</button>
+            <button type="button" id="provider-btn-ar" class="provider-btn" onclick="setProviderMode('AR')" title="Segundo proveedor Árabe (Worker WitAnime)">AR</button>
+          </div>
           <input
             id="search-input"
             type="search"
@@ -1590,6 +1705,7 @@
             <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
           </div>
         </div>
+        <div id="ar-latest-banner" class="ar-notice-banner hidden"></div>
         <div id="latest-grid" class="grid-landscape"></div>
       </section>
 
@@ -1696,6 +1812,7 @@
           </div>
           <button type="button" class="btn btn-sm" onclick="clearSearch()">← Volver</button>
         </div>
+        <div id="ar-search-banner" class="ar-notice-banner hidden"></div>
         <div id="search-grid" class="grid-portrait"></div>
         <div id="search-pagination" class="pagination hidden"></div>
       </section>
@@ -1814,15 +1931,37 @@
             <button type="button" class="btn btn-sm" onclick="createOrCopyRoom()">Copiar enlace</button>
           </div>
 
-          <!-- SERVERS, DOWNLOADS & EPISODE NAV -->
+          <!-- SERVERS (ESPAÑOL + ÁRABE LADO A LADO), DOWNLOADS & EPISODE NAV -->
           <div class="controls-panel">
             <div class="control-row">
-              <div id="servers-container" class="control-group">
-                <span class="group-label">Servidores:</span>
-              </div>
+              <span class="group-label">Servidores disponibles (Español y Árabe)</span>
               <div class="control-group">
                 <button type="button" class="btn btn-sm" id="prev-ep-btn" onclick="stepEpisode(-1)">‹ Ep. Anterior</button>
                 <button type="button" class="btn btn-sm" id="next-ep-btn" onclick="stepEpisode(1)">Ep. Siguiente ›</button>
+              </div>
+            </div>
+
+            <div class="servers-dual">
+              <div class="server-col">
+                <div id="servers-container" class="control-group">
+                  <span class="group-label">Servidores ES (AnimeAV1):</span>
+                </div>
+              </div>
+
+              <div class="server-col ar-col">
+                <div id="ar-servers-container" class="control-group">
+                  <span class="group-label">Servidores AR (Árabe):</span>
+                  <span class="section-sub">Listos al abrir episodio</span>
+                </div>
+                <div id="ar-manual-wrap" class="ar-manual-form hidden">
+                  <input
+                    id="ar-episode-url-input"
+                    type="url"
+                    aria-label="URL de episodio en witanime.site"
+                    placeholder="https://witanime.site/watch/..."
+                  />
+                  <button type="button" class="btn btn-sm btn-ar-active" onclick="fetchManualArabicEpisode()">Cargar AR</button>
+                </div>
               </div>
             </div>
 
@@ -1843,12 +1982,22 @@
                   <button type="button" class="btn btn-sm" onclick="document.getElementById('sub-file-input').click()">
                     Cargar .SRT / .VTT local
                   </button>
+                  <button type="button" class="btn btn-sm" style="border-color:rgba(52,211,153,0.45);color:#a7f3d0;" onclick="document.getElementById('sub-ar-file-input').click()">
+                    Subtítulo AR (.SRT / .VTT)
+                  </button>
                   <input
                     id="sub-file-input"
                     type="file"
                     accept=".srt,.vtt,text/vtt,application/x-subrip"
                     class="hidden"
-                    onchange="handleLocalSubtitleFile(event)"
+                    onchange="handleLocalSubtitleFile(event, 'es')"
+                  />
+                  <input
+                    id="sub-ar-file-input"
+                    type="file"
+                    accept=".srt,.vtt,text/vtt,application/x-subrip"
+                    class="hidden"
+                    onchange="handleLocalSubtitleFile(event, 'ar')"
                   />
                   <label for="sub-season-input" class="group-label" style="margin-left:0.3rem;">Temp.</label>
                   <input
@@ -1942,6 +2091,8 @@
       fallbackApiUrl: '',
       // Proxy Cloudflare Workers con caché edge (acelera GETs y actúa como fallback CORS/ISP)
       proxyUrl: 'https://kuro-proxy.ossoss123w.workers.dev',
+      // Segundo proveedor Árabe (Worker Cloudflare para WitAnime)
+      arWorkerUrl: 'https://scaraperdewitanime.ossoss123w.workers.dev',
       // API Key opcional: si se configura en el futuro se enviará en headers; si está vacía no bloquea nada
       apiKey: '',
       storageKey: 'bymonta_av1_history_v1',
@@ -1952,10 +2103,13 @@
         latestReleases: 'bymonta_cache_latest_rel_v1',
         schedule: 'bymonta_cache_schedule_v1',
         animeMap: 'bymonta_cache_anime_v1',
+        arMap: 'bymonta_cache_ar_v1',
         preferImageProxy: 'bymonta_prefer_img_proxy_v1'
       },
       cacheMaxAgeMs: 12 * 60 * 60 * 1000,
       scheduleCacheMaxAgeMs: 30 * 60 * 1000,
+      arCacheMaxAgeMs: 10 * 60 * 1000,
+      arTimeoutMs: 5000,
       timeoutMs: 3800
     };
 
@@ -2024,12 +2178,18 @@
         genres: new Set()
       },
       // Watch state
+      langMode: 'ES',
       currentSlug: '',
       currentAnime: null,
       currentEpisodeNumber: 1,
       currentEpisodeData: null,
       sources: [],
+      arSources: [],
+      activeServerGroup: 'ES',
       activeSourceIdx: 0,
+      activeArSourceIdx: -1,
+      arEpisodeStatus: '',
+      arEpisodeEmptyReason: '',
       hlsInstance: null,
       activeBlobSubUrl: null,
       pendingSubtitle: null,
@@ -2756,6 +2916,35 @@
     }
 
     async function loadLatestEpisodes(opts = {}) {
+      const latestBanner = document.getElementById('ar-latest-banner');
+      if (state.langMode === 'AR') {
+        if (latestBanner) {
+          latestBanner.classList.remove('hidden');
+          latestBanner.innerHTML = '<span>Consultando últimos estrenos en Árabe (Worker WitAnime)...</span>';
+        }
+        try {
+          const arData = await fetchArabicWorkerCached('/latest', Boolean(opts.force));
+          const arItems = Array.isArray(arData?.items) ? arData.items : [];
+          if (arItems.length > 0) {
+            if (latestBanner) {
+              latestBanner.innerHTML = `<span>Mostrando ${arItems.length} resultados desde el Worker Árabe.</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Cambiar a ES (AnimeAV1)</button>`;
+            }
+            renderArabicCards('latest-grid', arItems);
+            return;
+          }
+          if (latestBanner) {
+            latestBanner.innerHTML = '<span>El Worker AR devolvió 0 resultados ahora mismo. Mostrando últimos en Español (AnimeAV1) como respaldo.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+          }
+        } catch {
+          if (latestBanner) {
+            latestBanner.innerHTML = '<span>Sin respuesta rápida del Worker AR. Mostrando últimos en Español (AnimeAV1) sin bloquear la página.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+          }
+        }
+      } else if (latestBanner) {
+        latestBanner.classList.add('hidden');
+        latestBanner.innerHTML = '';
+      }
+
       const silent = Boolean(opts.silent && state.latestEpisodes.length);
       if (!silent) {
         renderSkeletons('latest-grid', 12);
@@ -3205,6 +3394,153 @@
       if (item) openAnimeBySlug(extractAnimeSlug(item), null, false, { title: item.title, cover: item.cover, synopsis: item.synopsis, type: item.type }).then(() => createOrCopyRoom());
     }
 
+    /* =========================================================================
+       PROVEEDOR ÁRABE (WORKER WITANIME CON ABORTCONTROLLER Y CACHÉ LOCAL)
+       ========================================================================= */
+    const arMemCache = new Map();
+
+    function readArCache(key) {
+      if (!key) return null;
+      const mem = arMemCache.get(key);
+      if (mem && Date.now() - mem.ts <= CONFIG.arCacheMaxAgeMs) return mem.data;
+      try {
+        const map = JSON.parse(localStorage.getItem(CONFIG.cacheKeys.arMap) || '{}');
+        const entry = map?.[key];
+        if (!entry || Date.now() - (entry.ts || 0) > CONFIG.arCacheMaxAgeMs) return null;
+        arMemCache.set(key, entry);
+        return entry.data;
+      } catch {
+        return null;
+      }
+    }
+
+    function writeArCache(key, data) {
+      if (!key || !data) return;
+      const hasUsefulItems = Array.isArray(data.items) && data.items.length > 0;
+      const hasUsefulServers = [data.servers, data.embeds, data.sources, data.links, data.videos]
+        .some(arr => Array.isArray(arr) && arr.length > 0);
+      if (!hasUsefulItems && !hasUsefulServers) return;
+
+      const entry = { ts: Date.now(), data };
+      arMemCache.set(key, entry);
+      try {
+        const map = JSON.parse(localStorage.getItem(CONFIG.cacheKeys.arMap) || '{}');
+        map[key] = entry;
+        const trimmed = Object.fromEntries(
+          Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 30)
+        );
+        localStorage.setItem(CONFIG.cacheKeys.arMap, JSON.stringify(trimmed));
+      } catch {}
+    }
+
+    async function fetchArabicWorkerCached(path, force = false) {
+      const base = (CONFIG.arWorkerUrl || '').replace(/\/+$/, '');
+      if (!base) throw new Error('Worker AR no configurado');
+      const cacheKey = path;
+      if (!force) {
+        const cached = readArCache(cacheKey);
+        if (cached) return cached;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), CONFIG.arTimeoutMs);
+      try {
+        const res = await fetch(`${base}${path}`, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        writeArCache(cacheKey, json);
+        return json;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function setProviderMode(mode) {
+      const next = mode === 'AR' ? 'AR' : 'ES';
+      state.langMode = next;
+      const btnEs = document.getElementById('provider-btn-es');
+      const btnAr = document.getElementById('provider-btn-ar');
+      if (btnEs) {
+        btnEs.classList.toggle('active', next === 'ES');
+      }
+      if (btnAr) {
+        btnAr.classList.toggle('active-ar', next === 'AR');
+      }
+      const input = document.getElementById('search-input');
+      if (input) {
+        input.placeholder = next === 'AR'
+          ? 'Buscar anime en árabe (Worker)...'
+          : 'Buscar anime en español...';
+      }
+
+      const searchVisible = !document.getElementById('tab-search')?.classList.contains('hidden');
+      const latestVisible = !document.getElementById('tab-latest')?.classList.contains('hidden');
+      if (searchVisible && state.searchQuery) {
+        runSearchPage(1);
+      } else if (latestVisible) {
+        loadLatestEpisodes({ silent: next === 'ES' });
+      }
+    }
+
+    function renderArabicCards(containerId, items) {
+      const grid = document.getElementById(containerId);
+      if (!grid) return;
+      grid.innerHTML = '';
+      if (!Array.isArray(items) || !items.length) {
+        grid.innerHTML = '<div class="state-box" style="grid-column:1/-1;">Sin resultados desde el Worker AR ahora mismo.</div>';
+        return;
+      }
+
+      items.forEach((item, idx) => {
+        const title = item.title || item.name || 'Anime AR';
+        const url = item.url || item.href || item.link || '';
+        const cover = item.cover || item.image || item.poster || item.thumbnail || '';
+        const epNum = parseInt(item.episode || item.number || '1', 10) || 1;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'anime-card';
+        btn.setAttribute('aria-label', `${title} (AR)`);
+        btn.onclick = () => openArabicSearchItem(title, url, epNum, cover);
+
+        const media = document.createElement('div');
+        media.className = 'card-media portrait';
+        media.appendChild(createMediaImage(cover, title, idx < 6));
+
+        const scrim = document.createElement('div');
+        scrim.className = 'card-scrim';
+        scrim.innerHTML = `<span>${item.episode ? `Ep. ${escapeHtml(item.episode)}` : 'WitAnime'}</span><span>AR</span>`;
+        media.appendChild(scrim);
+
+        const body = document.createElement('div');
+        body.className = 'card-body';
+        body.innerHTML = `
+          <div class="card-title">${escapeHtml(title)}</div>
+          <div class="card-meta">Árabe · Worker</div>
+        `;
+
+        btn.appendChild(media);
+        btn.appendChild(body);
+        grid.appendChild(btn);
+      });
+    }
+
+    async function openArabicSearchItem(title, arUrl, epNum, cover) {
+      try {
+        const res = await apiRequest(`/api/search?query=${encodeURIComponent(title)}&page=1`);
+        const first = res?.data?.media?.[0];
+        if (first) {
+          const slug = extractAnimeSlug(first);
+          await openAnimeBySlug(slug, epNum || 1, false, { title, cover: cover || first.cover });
+          if (arUrl && /\/watch\//i.test(arUrl)) {
+            loadArabicServersForEpisode(title, epNum || 1, state.activeLoadId, arUrl);
+          }
+          return;
+        }
+      } catch {}
+      showToast('No se encontró ficha ES equivalente; abre cualquier anime y carga la URL AR o subtítulos .SRT/.VTT');
+    }
+
     async function handleSearch(e) {
       e.preventDefault();
       const q = document.getElementById('search-input').value.trim();
@@ -3216,7 +3552,42 @@
     async function runSearchPage(page = 1) {
       const titleEl = document.getElementById('search-results-title');
       const subEl = document.getElementById('search-results-sub');
+      const arBanner = document.getElementById('ar-search-banner');
       switchTab('search', { skipHash: false });
+
+      if (state.langMode === 'AR') {
+        titleEl.textContent = `Resultados AR para "${state.searchQuery}"`;
+        subEl.textContent = 'Consultando Worker árabe (WitAnime)...';
+        if (arBanner) {
+          arBanner.classList.remove('hidden');
+          arBanner.innerHTML = '<span>Buscando en Worker Árabe...</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Cambiar a ES (AnimeAV1)</button>';
+        }
+        renderSkeletons('search-grid', 6);
+        document.getElementById('search-pagination').classList.add('hidden');
+
+        try {
+          const arRes = await fetchArabicWorkerCached(`/search?q=${encodeURIComponent(state.searchQuery)}`);
+          const items = Array.isArray(arRes?.items) ? arRes.items : [];
+          if (items.length > 0) {
+            subEl.textContent = `${items.length} resultados en Árabe (Worker)`;
+            if (arBanner) {
+              arBanner.innerHTML = `<span>Fuente activa: Worker Árabe (${items.length} resultados).</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Ver también en ES (AnimeAV1)</button>`;
+            }
+            renderArabicCards('search-grid', items);
+            return;
+          }
+          if (arBanner) {
+            arBanner.innerHTML = '<span>Sin resultados desde el Worker AR ahora mismo (count: 0). Mostrando resultados de respaldo en Español (AnimeAV1) para no bloquear tu búsqueda.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+          }
+        } catch {
+          if (arBanner) {
+            arBanner.innerHTML = '<span>El Worker AR tardó demasiado o falló. Mostrando resultados de respaldo en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+          }
+        }
+      } else if (arBanner) {
+        arBanner.classList.add('hidden');
+        arBanner.innerHTML = '';
+      }
 
       titleEl.textContent = `Resultados para "${state.searchQuery}"`;
       subEl.textContent = 'Buscando en el catálogo...';
@@ -3359,7 +3730,9 @@
       iframe.classList.remove('hidden');
       document.getElementById('iframe-notice').classList.add('hidden');
       document.getElementById('downloads-row').classList.add('hidden');
-      document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores:</span>';
+      document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
+      document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (Árabe):</span><span class="section-sub">Cargando...</span>';
+      document.getElementById('ar-manual-wrap')?.classList.add('hidden');
       document.getElementById('episodes-grid').innerHTML = '';
       document.getElementById('ep-total-label').textContent = 'Episodios';
       document.getElementById('subs-list').innerHTML = '';
@@ -3403,6 +3776,11 @@
       state.currentSlug = slug;
       state.currentAnime = null;
       state.sources = [];
+      state.arSources = [];
+      state.activeServerGroup = 'ES';
+      state.activeSourceIdx = 0;
+      state.activeArSourceIdx = -1;
+      state.arEpisodeStatus = '';
 
       hideAllMainTabs();
       document.getElementById('watch-view').classList.remove('hidden');
@@ -3651,13 +4029,19 @@
         // Ordenar poniendo primero streams directos (<video>) y servidores embed compatibles antes que hosts bloqueados por X-Frame-Options
         sources.sort((a, b) => getSourcePriority(b) - getSourcePriority(a));
         state.sources = sources;
+        state.activeServerGroup = 'ES';
         state.activeSourceIdx = 0;
+        state.activeArSourceIdx = -1;
 
         renderServersBar();
         renderDownloadsBar(downloads);
         playActiveSource();
         saveHistory();
         searchOpenSubtitles(true);
+
+        // Cargar servidores Árabe (Worker) en paralelo sin bloquear la reproducción en Español
+        const arQueryTitle = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
+        loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId);
 
         if (!skipBroadcast) broadcastRoomState();
       } catch (err) {
@@ -3669,30 +4053,190 @@
       }
     }
 
+    function normalizeArabicServersPayload(data) {
+      const candidates = [
+        ...(Array.isArray(data?.servers) ? data.servers : []),
+        ...(Array.isArray(data?.embeds) ? data.embeds : []),
+        ...(Array.isArray(data?.sources) ? data.sources : []),
+        ...(Array.isArray(data?.links) ? data.links : []),
+        ...(Array.isArray(data?.videos) ? data.videos : [])
+      ];
+      const out = [];
+      const seen = new Set();
+      candidates.forEach((raw, idx) => {
+        const url = typeof raw === 'string' ? raw : (raw?.url || raw?.src || raw?.embed || raw?.link || '');
+        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return;
+        seen.add(url);
+        const name = typeof raw === 'object' && raw ? (raw.name || raw.server || raw.label || `Servidor AR #${out.length + 1}`) : `Servidor AR #${out.length + 1}`;
+        const quality = typeof raw === 'object' && raw && raw.quality ? ` ${raw.quality}` : '';
+        const direct = isDirectVideoUrl(url);
+        out.push({
+          id: `ar-${idx}`,
+          label: `${name}${quality} (AR)`,
+          url,
+          mode: direct ? 'video' : 'iframe',
+          isDirect: direct,
+          group: 'AR'
+        });
+      });
+      return out;
+    }
+
+    async function loadArabicServersForEpisode(title, episodeNumber, loadId, manualEpisodeUrl = '') {
+      state.arSources = [];
+      state.arEpisodeStatus = 'loading';
+      state.arEpisodeEmptyReason = '';
+      renderArabicServersBar();
+
+      try {
+        let epUrl = (manualEpisodeUrl || '').trim();
+        if (!epUrl) {
+          const cleanTitle = String(title || '')
+            .replace(/\(?(sub\s*español|latino|castellano)\)?/gi, '')
+            .trim();
+          const searchData = await fetchArabicWorkerCached(`/search?q=${encodeURIComponent(cleanTitle || title)}`);
+          if (loadId !== state.activeLoadId) return;
+          const items = Array.isArray(searchData?.items) ? searchData.items : [];
+          if (!items.length) {
+            state.arEpisodeStatus = 'empty';
+            state.arEpisodeEmptyReason = 'Sin resultados del Worker AR ahora mismo';
+            renderArabicServersBar();
+            return;
+          }
+          const exactEp = items.find(it => {
+            const u = String(it?.url || '');
+            return u.includes(`-${episodeNumber}`) || u.includes(`/${episodeNumber}`);
+          }) || items[0];
+          epUrl = exactEp?.url || '';
+        }
+
+        if (!epUrl) {
+          state.arEpisodeStatus = 'empty';
+          state.arEpisodeEmptyReason = 'Sin enlace AR para este episodio';
+          renderArabicServersBar();
+          return;
+        }
+
+        const epData = await fetchArabicWorkerCached(`/episode?url=${encodeURIComponent(epUrl)}`, Boolean(manualEpisodeUrl));
+        if (loadId !== state.activeLoadId) return;
+        const parsed = normalizeArabicServersPayload(epData);
+        if (!parsed.length) {
+          state.arEpisodeStatus = 'empty';
+          state.arEpisodeEmptyReason = 'El Worker AR devolvió 0 servidores';
+          renderArabicServersBar();
+          return;
+        }
+
+        state.arSources = parsed;
+        state.arEpisodeStatus = 'ready';
+        renderArabicServersBar();
+      } catch (err) {
+        if (loadId !== state.activeLoadId) return;
+        state.arEpisodeStatus = 'error';
+        state.arEpisodeEmptyReason = 'Worker AR no disponible ahora';
+        renderArabicServersBar();
+      }
+    }
+
+    function toggleManualArabicUrl() {
+      const wrap = document.getElementById('ar-manual-wrap');
+      if (!wrap) return;
+      wrap.classList.toggle('hidden');
+    }
+
+    function fetchManualArabicEpisode() {
+      const input = document.getElementById('ar-episode-url-input');
+      const url = (input?.value || '').trim();
+      if (!url) {
+        showToast('Pega la URL de episodio de witanime.site');
+        return;
+      }
+      const title = state.currentAnime?.title || state.currentSlug;
+      loadArabicServersForEpisode(title, state.currentEpisodeNumber || 1, state.activeLoadId, url);
+    }
+
     function renderServersBar() {
       const box = document.getElementById('servers-container');
-      box.innerHTML = '<span class="group-label">Servidores:</span>';
+      if (box) {
+        box.innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
 
-      if (!state.sources.length) {
-        const empty = document.createElement('span');
-        empty.className = 'section-sub';
-        empty.textContent = 'Sin servidores disponibles';
-        box.appendChild(empty);
+        if (!state.sources.length) {
+          const empty = document.createElement('span');
+          empty.className = 'section-sub';
+          empty.textContent = 'Sin servidores ES disponibles';
+          box.appendChild(empty);
+        } else {
+          state.sources.forEach((src, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isSelected = state.activeServerGroup === 'ES' && idx === state.activeSourceIdx;
+            btn.className = `btn btn-sm ${isSelected ? 'btn-active' : ''}`;
+            btn.textContent = src.isDirect ? `${src.label} · HTML5` : src.label;
+            btn.onclick = () => {
+              state.activeServerGroup = 'ES';
+              state.activeSourceIdx = idx;
+              renderServersBar();
+              playActiveSource();
+            };
+            box.appendChild(btn);
+          });
+        }
+      }
+      renderArabicServersBar();
+    }
+
+    function renderArabicServersBar() {
+      const box = document.getElementById('ar-servers-container');
+      if (!box) return;
+      box.innerHTML = '<span class="group-label">Servidores AR (Árabe):</span>';
+
+      if (state.arEpisodeStatus === 'loading') {
+        const msg = document.createElement('span');
+        msg.className = 'section-sub';
+        msg.textContent = 'Buscando en Worker AR...';
+        box.appendChild(msg);
         return;
       }
 
-      state.sources.forEach((src, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `btn btn-sm ${idx === state.activeSourceIdx ? 'btn-active' : ''}`;
-        btn.textContent = src.isDirect ? `${src.label} · HTML5` : src.label;
-        btn.onclick = () => {
-          state.activeSourceIdx = idx;
-          renderServersBar();
-          playActiveSource();
+      if (state.arSources.length) {
+        state.arSources.forEach((src, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isSelected = state.activeServerGroup === 'AR' && idx === state.activeArSourceIdx;
+          btn.className = `btn btn-sm ${isSelected ? 'btn-ar-active' : ''}`;
+          btn.textContent = src.isDirect ? `${src.label} · HTML5` : src.label;
+          btn.onclick = () => {
+            state.activeServerGroup = 'AR';
+            state.activeArSourceIdx = idx;
+            renderServersBar();
+            playActiveSource();
+          };
+          box.appendChild(btn);
+        });
+      } else {
+        const msg = document.createElement('span');
+        msg.className = 'section-sub';
+        msg.textContent = state.arEpisodeEmptyReason || 'Sin resultados AR ahora mismo';
+        box.appendChild(msg);
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-sm';
+        retryBtn.textContent = 'Reintentar';
+        retryBtn.onclick = () => {
+          const t = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
+          loadArabicServersForEpisode(t, state.currentEpisodeNumber || 1, state.activeLoadId);
         };
-        box.appendChild(btn);
-      });
+        box.appendChild(retryBtn);
+      }
+
+      const urlToggleBtn = document.createElement('button');
+      urlToggleBtn.type = 'button';
+      urlToggleBtn.className = 'btn btn-sm';
+      urlToggleBtn.textContent = 'URL AR';
+      urlToggleBtn.title = 'Pegar enlace de episodio de witanime.site';
+      urlToggleBtn.onclick = () => toggleManualArabicUrl();
+      box.appendChild(urlToggleBtn);
     }
 
     function renderDownloadsBar(downloads) {
@@ -3718,12 +4262,31 @@
       });
     }
 
+    function getActiveSourceObj() {
+      if (state.activeServerGroup === 'AR' && state.activeArSourceIdx >= 0) {
+        return state.arSources[state.activeArSourceIdx] || null;
+      }
+      return state.sources[state.activeSourceIdx] || null;
+    }
+
     function cycleNextServer() {
-      if (state.sources.length <= 1) {
+      const list = state.activeServerGroup === 'AR' ? state.arSources : state.sources;
+      if (list.length <= 1) {
+        if (state.activeServerGroup === 'ES' && state.arSources.length) {
+          state.activeServerGroup = 'AR';
+          state.activeArSourceIdx = 0;
+          renderServersBar();
+          playActiveSource();
+          return;
+        }
         showToast('No hay otro servidor listado para este episodio');
         return;
       }
-      state.activeSourceIdx = (state.activeSourceIdx + 1) % state.sources.length;
+      if (state.activeServerGroup === 'AR') {
+        state.activeArSourceIdx = (state.activeArSourceIdx + 1) % state.arSources.length;
+      } else {
+        state.activeSourceIdx = (state.activeSourceIdx + 1) % state.sources.length;
+      }
       renderServersBar();
       playActiveSource();
     }
@@ -3738,7 +4301,7 @@
     }
 
     function playActiveSource() {
-      const src = state.sources[state.activeSourceIdx];
+      const src = getActiveSourceObj();
       const overlay = document.getElementById('player-overlay');
 
       updateNowPlayingLabel();
@@ -3911,7 +4474,7 @@
 
     function updateNowPlayingLabel() {
       const title = state.currentAnime?.title || state.currentSlug;
-      const src = state.sources[state.activeSourceIdx];
+      const src = getActiveSourceObj();
       const srvName = src ? src.label : 'Sin servidor';
       document.getElementById('now-playing-label').textContent =
         `${title} · Episodio ${state.currentEpisodeNumber} · ${srvName}`;
@@ -3963,13 +4526,14 @@
       }
     }
 
-    async function handleLocalSubtitleFile(e) {
+    async function handleLocalSubtitleFile(e, lang = 'es') {
       const file = e.target.files?.[0];
       if (!file) return;
       try {
         const raw = await file.text();
         const vtt = srtToVtt(raw);
-        attachVttToVideo(vtt, file.name, 'es');
+        const tag = lang === 'ar' ? `Árabe · ${file.name}` : file.name;
+        attachVttToVideo(vtt, tag, lang === 'ar' ? 'ar' : 'es');
       } catch (err) {
         showToast('No se pudo leer el archivo de subtítulos');
       } finally {
