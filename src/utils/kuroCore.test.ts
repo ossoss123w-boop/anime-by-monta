@@ -274,4 +274,77 @@ test('normalizeArabicServerList extracts Arabic embed & direct video sources saf
   assert.equal(parsed[1].isDirect, false);
 });
 
+import {
+  parseOkAnimeSearch,
+  parseBlkomSearch,
+  parseOkAnimeLatest,
+  parseOkAnimeEpisodeServers,
+  parseBlkomEpisodeServers,
+} from './kuroCore.ts';
+
+test('parseOkAnimeSearch & parseOkAnimeEpisodeServers extract real Arabic catalog entries and server embeds', () => {
+  const searchHtml = `
+    <div data-track-card="anime" data-track-anime="sword-art-online">
+      <div class="anime-card">
+        <img src="https://ww3.okanime.xyz/media/posters/sao.jpg" />
+        <a href="https://ww3.okanime.xyz/anime/sword-art-online"></a>
+        <div class="anime-details"><h3>Sword Art Online</h3></div>
+      </div>
+    </div>
+  `;
+  const search = parseOkAnimeSearch(searchHtml);
+  assert.equal(search.length, 1);
+  assert.equal(search[0].provider, 'OkAnime');
+  assert.equal(search[0].slug, 'sword-art-online');
+  assert.equal(search[0].title, 'Sword Art Online');
+
+  const epHtml = `
+    <a href="javascript:void(0)" data-server="mp4upload" data-umami-event-quality="1080p" @click="setServer('https://mp4upload.com/embed-abc.html')"><span>FHD</span>Mp4upload</a>
+    <a href="javascript:void(0)" data-server="sendvid" data-umami-event-quality="720p" @click="setServer('https://sendvid.com/embed/xyz')"><span>HD</span>Sendvid</a>
+  `;
+  const servers = parseOkAnimeEpisodeServers(epHtml);
+  assert.equal(servers.length, 2);
+  assert.equal(servers[0].label, 'OkAnime · FHD Mp4upload 1080p (AR)');
+  assert.equal(servers[0].url, 'https://mp4upload.com/embed-abc.html');
+  assert.equal(servers[1].url, 'https://sendvid.com/embed/xyz');
+});
+
+test('parseOkAnimeLatest parses Arabic latest episode cards cleanly', () => {
+  const homeHtml = `
+    <div class="anime-card episode-card">
+      <img src="https://ww3.okanime.xyz/media/posters/ao-ashi.jpg" alt="Ao Ashi Season 2 الحلقة 9 مترجمة">
+      <span class="ep-number-badge">9</span>
+      <a href="https://ww3.okanime.xyz/episode/ao-ashi-season-2-episode-9"></a>
+    </div>
+  `;
+  const latest = parseOkAnimeLatest(homeHtml);
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0].title, 'Ao Ashi Season 2');
+  assert.equal(latest[0].episode, 9);
+  assert.equal(latest[0].slug, 'ao-ashi-season-2');
+});
+
+test('parseBlkomSearch & parseBlkomEpisodeServers parse AnimeBlkom search cards and data-src servers', () => {
+  const searchHtml = `
+    <div class="content-inner">
+      <div class="poster"><a href="https://animeblkom.net/anime/sword-art-online"><img class="lazy" data-original="/uploads/sao.jpg"></a></div>
+      <div class="info"><div class="name"><a href="https://animeblkom.net/anime/sword-art-online">Sword Art Online</a></div></div>
+    </div>
+  `;
+  const list = parseBlkomSearch(searchHtml);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].cover, 'https://animeblkom.net/uploads/sao.jpg');
+  assert.equal(list[0].slug, 'sword-art-online');
+
+  const epHtml = `
+    <span class="server active"><a data-src="https://bkvideo.site/embedvideo/123?s=abc">Blkom</a></span>
+    <span class="server fansub"><a data-src="https://drive.google.com/file/d/xyz/preview">Google</a></span>
+  `;
+  const servers = parseBlkomEpisodeServers(epHtml);
+  assert.equal(servers.length, 2);
+  assert.equal(servers[0].label, 'Blkom · Blkom (AR)');
+  assert.equal(servers[1].url, 'https://drive.google.com/file/d/xyz/preview');
+});
+
+
 

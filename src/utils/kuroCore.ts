@@ -513,3 +513,139 @@ export function extractRoomInvite(input: string | null | undefined): {
   return { roomId: cleanId, slug: '', ep: 1 };
 }
 
+export interface ArabicCatalogEntry {
+  provider: 'OkAnime' | 'AnimeBlkom';
+  slug: string;
+  title: string;
+  url: string;
+  cover: string;
+  episode?: number;
+}
+
+function decodeBasicEntities(s: string | null | undefined): string {
+  return String(s || '')
+    .replace(/\\u0026/g, '&')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+export function parseOkAnimeSearch(html: string): ArabicCatalogEntry[] {
+  const out: ArabicCatalogEntry[] = [];
+  const seen = new Set<string>();
+  const blocks = String(html || '').split(/data-track-card="anime"/i).slice(1);
+  for (const blk of blocks) {
+    const chunk = blk.slice(0, 2400);
+    const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/anime\/[^"#?]+)"/i);
+    if (!urlM) continue;
+    const url = urlM[1];
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const slug = url.split('/anime/')[1] || '';
+    const imgM = chunk.match(/<img[^>]+src="([^"]+)"/i);
+    const titleM = chunk.match(/<h[34][^>]*>\s*(?:<a[^>]*>)?([^<]+)(?:<\/a>)?\s*<\/h[34]>/i);
+    const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+    out.push({ provider: 'OkAnime', slug, title, url, cover: imgM?.[1] || '' });
+  }
+  return out;
+}
+
+export function parseBlkomSearch(html: string): ArabicCatalogEntry[] {
+  const out: ArabicCatalogEntry[] = [];
+  const seen = new Set<string>();
+  const blocks = String(html || '').split(/class="content-inner"/i).slice(1);
+  for (const blk of blocks) {
+    const chunk = blk.slice(0, 1800);
+    const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/anime\/[^"#?]+)"/i);
+    if (!urlM) continue;
+    const url = urlM[1];
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const slug = url.split('/anime/')[1] || '';
+    const imgM = chunk.match(/data-original="([^"]+)"/i) || chunk.match(/<img[^>]+src="([^"]+)"/i);
+    let cover = imgM?.[1] || '';
+    if (cover.startsWith('/')) cover = `https://animeblkom.net${cover}`;
+    const titleM = chunk.match(/class="name"[\s\S]{0,120}<a[^>]*>([^<]+)<\/a>/i);
+    const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+    out.push({ provider: 'AnimeBlkom', slug, title, url, cover });
+  }
+  return out;
+}
+
+export function parseOkAnimeLatest(html: string): ArabicCatalogEntry[] {
+  const out: ArabicCatalogEntry[] = [];
+  const seen = new Set<string>();
+  const blocks = String(html || '').split(/class="anime-card episode-card"/i).slice(1);
+  for (const blk of blocks) {
+    const chunk = blk.slice(0, 1600);
+    const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/episode\/[^"#?]+)"/i);
+    if (!urlM) continue;
+    const url = urlM[1];
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const imgM = chunk.match(/<img[^>]+src="([^"]+)"[^>]*alt="([^"]*)"/i);
+    const epM = chunk.match(/class="ep-number-badge"[^>]*>(\d+)/i);
+    const rawAlt = decodeBasicEntities(imgM?.[2] || '');
+    const title = rawAlt.replace(/\s*الحلقة\s*\d+.*$/i, '').trim() || url.split('/episode/')[1] || 'Anime AR';
+    const slug = (url.split('/episode/')[1] || '').replace(/-episode-\d+.*$/i, '');
+    out.push({
+      provider: 'OkAnime',
+      slug,
+      title,
+      episode: Number(epM?.[1] || 1),
+      url,
+      cover: imgM?.[1] || '',
+    });
+  }
+  return out;
+}
+
+export function parseOkAnimeEpisodeServers(html: string): ArabicServerSource[] {
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  const re = /<a\b([^>]*@click="setServer\(([^)]+)\)"[^>]*)>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const attrs = m[1];
+    const url = decodeBasicEntities(m[2].replace(/^['"]|['"]$/g, ''));
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    const serverName = (attrs.match(/data-server="([^"]+)"/i) || [])[1] || '';
+    const quality = (attrs.match(/data-umami-event-quality="([^"]+)"/i) || [])[1] || '';
+    const rawText = m[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const labelBase = rawText || serverName || `OkAnime #${out.length + 1}`;
+    const qSuffix = quality && !labelBase.includes(quality) ? ` ${quality}` : '';
+    const direct = isDirectVideoUrl(url);
+    out.push({
+      label: `OkAnime · ${labelBase}${qSuffix} (AR)`,
+      url,
+      mode: direct ? 'video' : 'iframe',
+      isDirect: direct,
+    });
+  }
+  return out;
+}
+
+export function parseBlkomEpisodeServers(html: string): ArabicServerSource[] {
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  const re = /<span class="server[^"]*">\s*<a[^>]*data-src="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const url = decodeBasicEntities(m[1]);
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    const name = m[2].replace(/<[^>]+>/g, '').trim() || `Blkom #${out.length + 1}`;
+    const direct = isDirectVideoUrl(url);
+    out.push({
+      label: `Blkom · ${name} (AR)`,
+      url,
+      mode: direct ? 'video' : 'iframe',
+      isDirect: direct,
+    });
+  }
+  return out;
+}
+
+

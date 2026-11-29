@@ -1578,7 +1578,7 @@
         <form class="search-form" onsubmit="handleSearch(event)">
           <div class="provider-toggle" role="group" aria-label="Idioma y fuente de anime">
             <button type="button" id="provider-btn-es" class="provider-btn active" onclick="setProviderMode('ES')" title="Proveedor principal Español (AnimeAV1)">ES</button>
-            <button type="button" id="provider-btn-ar" class="provider-btn" onclick="setProviderMode('AR')" title="Segundo proveedor Árabe (Worker WitAnime)">AR</button>
+            <button type="button" id="provider-btn-ar" class="provider-btn" onclick="setProviderMode('AR')" title="Proveedores Árabes (OkAnime · AnimeBlkom)">AR</button>
           </div>
           <input
             id="search-input"
@@ -1950,15 +1950,15 @@
 
               <div class="server-col ar-col">
                 <div id="ar-servers-container" class="control-group">
-                  <span class="group-label">Servidores AR (Árabe):</span>
+                  <span class="group-label">Servidores AR (OkAnime · Blkom):</span>
                   <span class="section-sub">Listos al abrir episodio</span>
                 </div>
                 <div id="ar-manual-wrap" class="ar-manual-form hidden">
                   <input
                     id="ar-episode-url-input"
                     type="url"
-                    aria-label="URL de episodio en witanime.site"
-                    placeholder="https://witanime.site/watch/..."
+                    aria-label="URL de episodio árabe (OkAnime o AnimeBlkom)"
+                    placeholder="https://ww3.okanime.xyz/episode/... o animeblkom.net/watch/..."
                   />
                   <button type="button" class="btn btn-sm btn-ar-active" onclick="fetchManualArabicEpisode()">Cargar AR</button>
                 </div>
@@ -2091,8 +2091,9 @@
       fallbackApiUrl: '',
       // Proxy Cloudflare Workers con caché edge (acelera GETs y actúa como fallback CORS/ISP)
       proxyUrl: 'https://kuro-proxy.ossoss123w.workers.dev',
-      // Segundo proveedor Árabe (Worker Cloudflare para WitAnime)
-      arWorkerUrl: 'https://scaraperdewitanime.ossoss123w.workers.dev',
+      // Proveedores árabes reales sin bloqueo Cloudflare (vía kuro-proxy)
+      okanimeBase: 'https://ww3.okanime.xyz',
+      blkomBase: 'https://animeblkom.net',
       // API Key opcional: si se configura en el futuro se enviará en headers; si está vacía no bloquea nada
       apiKey: '',
       storageKey: 'bymonta_av1_history_v1',
@@ -2103,13 +2104,13 @@
         latestReleases: 'bymonta_cache_latest_rel_v1',
         schedule: 'bymonta_cache_schedule_v1',
         animeMap: 'bymonta_cache_anime_v1',
-        arMap: 'bymonta_cache_ar_v1',
+        arMap: 'bymonta_cache_ar_v2',
         preferImageProxy: 'bymonta_prefer_img_proxy_v1'
       },
       cacheMaxAgeMs: 12 * 60 * 60 * 1000,
       scheduleCacheMaxAgeMs: 30 * 60 * 1000,
-      arCacheMaxAgeMs: 10 * 60 * 1000,
-      arTimeoutMs: 5000,
+      arCacheMaxAgeMs: 15 * 60 * 1000,
+      arTimeoutMs: 7000,
       timeoutMs: 3800
     };
 
@@ -2530,7 +2531,7 @@
        3. RENDERIZADO DE TARJETAS Y ESTADOS
        ========================================================================= */
     function isProxyableImageHost(url) {
-      return typeof url === 'string' && /^https:\/\/([^/]+\.)?animeav1\.com\//i.test(url);
+      return typeof url === 'string' && /^https:\/\/([^/]+\.)?(animeav1\.com|okanime\.xyz|animeblkom\.net)\//i.test(url);
     }
 
     function applyResilientImage(img, originalUrl, altText, onAllFailed) {
@@ -2920,24 +2921,23 @@
       if (state.langMode === 'AR') {
         if (latestBanner) {
           latestBanner.classList.remove('hidden');
-          latestBanner.innerHTML = '<span>Consultando últimos estrenos en Árabe (Worker WitAnime)...</span>';
+          latestBanner.innerHTML = '<span>Consultando últimos estrenos en Árabe (OkAnime)...</span>';
         }
         try {
-          const arData = await fetchArabicWorkerCached('/latest', Boolean(opts.force));
-          const arItems = Array.isArray(arData?.items) ? arData.items : [];
+          const arItems = await fetchArabicLatestMulti(Boolean(opts.force));
           if (arItems.length > 0) {
             if (latestBanner) {
-              latestBanner.innerHTML = `<span>Mostrando ${arItems.length} resultados desde el Worker Árabe.</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Cambiar a ES (AnimeAV1)</button>`;
+              latestBanner.innerHTML = `<span>Mostrando ${arItems.length} últimos episodios en Árabe desde OkAnime.</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Cambiar a ES (AnimeAV1)</button>`;
             }
             renderArabicCards('latest-grid', arItems);
             return;
           }
           if (latestBanner) {
-            latestBanner.innerHTML = '<span>El Worker AR devolvió 0 resultados ahora mismo. Mostrando últimos en Español (AnimeAV1) como respaldo.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+            latestBanner.innerHTML = '<span>No se obtuvieron estrenos en AR ahora mismo. Mostrando últimos en Español (AnimeAV1) como respaldo.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
           }
         } catch {
           if (latestBanner) {
-            latestBanner.innerHTML = '<span>Sin respuesta rápida del Worker AR. Mostrando últimos en Español (AnimeAV1) sin bloquear la página.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+            latestBanner.innerHTML = '<span>Sin respuesta rápida de OkAnime. Mostrando últimos en Español (AnimeAV1) sin bloquear la página.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
           }
         }
       } else if (latestBanner) {
@@ -3395,7 +3395,7 @@
     }
 
     /* =========================================================================
-       PROVEEDOR ÁRABE (WORKER WITANIME CON ABORTCONTROLLER Y CACHÉ LOCAL)
+       PROVEEDORES ÁRABES REALES (OKANIME + ANIMEBLKOM VÍA PROXY CON CACHÉ TTL)
        ========================================================================= */
     const arMemCache = new Map();
 
@@ -3416,43 +3416,196 @@
 
     function writeArCache(key, data) {
       if (!key || !data) return;
-      const hasUsefulItems = Array.isArray(data.items) && data.items.length > 0;
-      const hasUsefulServers = [data.servers, data.embeds, data.sources, data.links, data.videos]
-        .some(arr => Array.isArray(arr) && arr.length > 0);
-      if (!hasUsefulItems && !hasUsefulServers) return;
-
+      if (Array.isArray(data) && data.length === 0) return;
       const entry = { ts: Date.now(), data };
       arMemCache.set(key, entry);
       try {
         const map = JSON.parse(localStorage.getItem(CONFIG.cacheKeys.arMap) || '{}');
         map[key] = entry;
         const trimmed = Object.fromEntries(
-          Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 30)
+          Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 35)
         );
         localStorage.setItem(CONFIG.cacheKeys.arMap, JSON.stringify(trimmed));
       } catch {}
     }
 
-    async function fetchArabicWorkerCached(path, force = false) {
-      const base = (CONFIG.arWorkerUrl || '').replace(/\/+$/, '');
-      if (!base) throw new Error('Worker AR no configurado');
-      const cacheKey = path;
-      if (!force) {
-        const cached = readArCache(cacheKey);
-        if (cached) return cached;
-      }
+    function decodeBasicEntities(s) {
+      return String(s || '')
+        .replace(/\\u0026/g, '&')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .trim();
+    }
 
+    async function fetchProxiedText(targetUrl, timeoutMs = CONFIG.arTimeoutMs) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), CONFIG.arTimeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const res = await fetch(`${base}${path}`, { signal: controller.signal });
+        const url = CONFIG.proxyUrl ? buildProxyUrl(targetUrl) : targetUrl;
+        const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
-        writeArCache(cacheKey, json);
-        return json;
+        return await res.text();
       } finally {
         clearTimeout(timer);
       }
+    }
+
+    function parseOkAnimeSearch(html) {
+      const out = [];
+      const seen = new Set();
+      const blocks = String(html || '').split(/data-track-card="anime"/i).slice(1);
+      for (const blk of blocks) {
+        const chunk = blk.slice(0, 2400);
+        const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/anime\/[^"#?]+)"/i);
+        if (!urlM) continue;
+        const url = urlM[1];
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const slug = url.split('/anime/')[1] || '';
+        const imgM = chunk.match(/<img[^>]+src="([^"]+)"/i);
+        const titleM = chunk.match(/<h[34][^>]*>\s*(?:<a[^>]*>)?([^<]+)(?:<\/a>)?\s*<\/h[34]>/i);
+        const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+        out.push({ provider: 'OkAnime', slug, title, url, cover: imgM?.[1] || '' });
+      }
+      return out;
+    }
+
+    function parseBlkomSearch(html) {
+      const out = [];
+      const seen = new Set();
+      const blocks = String(html || '').split(/class="content-inner"/i).slice(1);
+      for (const blk of blocks) {
+        const chunk = blk.slice(0, 1800);
+        const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/anime\/[^"#?]+)"/i);
+        if (!urlM) continue;
+        const url = urlM[1];
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const slug = url.split('/anime/')[1] || '';
+        const imgM = chunk.match(/data-original="([^"]+)"/i) || chunk.match(/<img[^>]+src="([^"]+)"/i);
+        let cover = imgM?.[1] || '';
+        if (cover.startsWith('/')) cover = `${CONFIG.blkomBase}${cover}`;
+        const titleM = chunk.match(/class="name"[\s\S]{0,120}<a[^>]*>([^<]+)<\/a>/i);
+        const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+        out.push({ provider: 'AnimeBlkom', slug, title, url, cover });
+      }
+      return out;
+    }
+
+    function parseOkAnimeLatest(html) {
+      const out = [];
+      const seen = new Set();
+      const blocks = String(html || '').split(/class="anime-card episode-card"/i).slice(1);
+      for (const blk of blocks) {
+        const chunk = blk.slice(0, 1600);
+        const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/episode\/[^"#?]+)"/i);
+        if (!urlM) continue;
+        const url = urlM[1];
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const imgM = chunk.match(/<img[^>]+src="([^"]+)"[^>]*alt="([^"]*)"/i);
+        const epM = chunk.match(/class="ep-number-badge"[^>]*>(\d+)/i);
+        const rawAlt = decodeBasicEntities(imgM?.[2] || '');
+        const title = rawAlt.replace(/\s*الحلقة\s*\d+.*$/i, '').trim() || url.split('/episode/')[1] || 'Anime AR';
+        const slug = (url.split('/episode/')[1] || '').replace(/-episode-\d+.*$/i, '');
+        out.push({
+          provider: 'OkAnime',
+          slug,
+          title,
+          episode: Number(epM?.[1] || 1),
+          url,
+          cover: imgM?.[1] || ''
+        });
+      }
+      return out;
+    }
+
+    function parseOkAnimeEpisodeServers(html) {
+      const out = [];
+      const seen = new Set();
+      const re = /<a\b([^>]*@click="setServer\(([^)]+)\)"[^>]*)>([\s\S]*?)<\/a>/gi;
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const attrs = m[1];
+        const url = decodeBasicEntities(m[2].replace(/^['"]|['"]$/g, ''));
+        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        const serverName = (attrs.match(/data-server="([^"]+)"/i) || [])[1] || '';
+        const quality = (attrs.match(/data-umami-event-quality="([^"]+)"/i) || [])[1] || '';
+        const rawText = m[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const labelBase = rawText || serverName || `OkAnime #${out.length + 1}`;
+        const qSuffix = quality && !labelBase.includes(quality) ? ` ${quality}` : '';
+        const direct = isDirectVideoUrl(url);
+        out.push({
+          id: `ok-${out.length}`,
+          label: `OkAnime · ${labelBase}${qSuffix} (AR)`,
+          url,
+          mode: direct ? 'video' : 'iframe',
+          isDirect: direct,
+          group: 'AR'
+        });
+      }
+      return out;
+    }
+
+    function parseBlkomEpisodeServers(html) {
+      const out = [];
+      const seen = new Set();
+      const re = /<span class="server[^"]*">\s*<a[^>]*data-src="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const url = decodeBasicEntities(m[1]);
+        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        const name = m[2].replace(/<[^>]+>/g, '').trim() || `Blkom #${out.length + 1}`;
+        const direct = isDirectVideoUrl(url);
+        out.push({
+          id: `blkom-${out.length}`,
+          label: `Blkom · ${name} (AR)`,
+          url,
+          mode: direct ? 'video' : 'iframe',
+          isDirect: direct,
+          group: 'AR'
+        });
+      }
+      return out;
+    }
+
+    async function fetchArabicLatestMulti(force = false) {
+      const cacheKey = 'ar_latest_v2';
+      if (!force) {
+        const cached = readArCache(cacheKey);
+        if (cached && cached.length) return cached;
+      }
+      const html = await fetchProxiedText(`${CONFIG.okanimeBase}/`);
+      const items = parseOkAnimeLatest(html);
+      writeArCache(cacheKey, items);
+      return items;
+    }
+
+    async function searchArabicMulti(query, force = false) {
+      const q = String(query || '').trim();
+      if (!q) return [];
+      const cacheKey = `ar_search:${q.toLowerCase()}`;
+      if (!force) {
+        const cached = readArCache(cacheKey);
+        if (cached && cached.length) return cached;
+      }
+      const [okHtml, blkomHtml] = await Promise.all([
+        fetchProxiedText(`${CONFIG.okanimeBase}/search?q=${encodeURIComponent(q)}`).catch(() => ''),
+        fetchProxiedText(`${CONFIG.blkomBase}/search?query=${encodeURIComponent(q)}`).catch(() => '')
+      ]);
+      const merged = [...parseOkAnimeSearch(okHtml), ...parseBlkomSearch(blkomHtml)];
+      const seen = new Set();
+      const deduped = merged.filter(it => {
+        const key = `${it.provider}:${it.slug}`;
+        if (!it.url || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      writeArCache(cacheKey, deduped);
+      return deduped;
     }
 
     function setProviderMode(mode) {
@@ -3469,7 +3622,7 @@
       const input = document.getElementById('search-input');
       if (input) {
         input.placeholder = next === 'AR'
-          ? 'Buscar anime en árabe (Worker)...'
+          ? 'Buscar anime en árabe (OkAnime · Blkom)...'
           : 'Buscar anime en español...';
       }
 
@@ -3487,36 +3640,34 @@
       if (!grid) return;
       grid.innerHTML = '';
       if (!Array.isArray(items) || !items.length) {
-        grid.innerHTML = '<div class="state-box" style="grid-column:1/-1;">Sin resultados desde el Worker AR ahora mismo.</div>';
+        grid.innerHTML = '<div class="state-box" style="grid-column:1/-1;">Sin resultados en los servidores árabes ahora mismo.</div>';
         return;
       }
 
       items.forEach((item, idx) => {
-        const title = item.title || item.name || 'Anime AR';
-        const url = item.url || item.href || item.link || '';
-        const cover = item.cover || item.image || item.poster || item.thumbnail || '';
-        const epNum = parseInt(item.episode || item.number || '1', 10) || 1;
+        const title = item.title || 'Anime AR';
+        const epNum = parseInt(item.episode || '1', 10) || 1;
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'anime-card';
-        btn.setAttribute('aria-label', `${title} (AR)`);
-        btn.onclick = () => openArabicSearchItem(title, url, epNum, cover);
+        btn.setAttribute('aria-label', `${title} (${item.provider || 'AR'})`);
+        btn.onclick = () => openArabicSearchItem(item);
 
         const media = document.createElement('div');
         media.className = 'card-media portrait';
-        media.appendChild(createMediaImage(cover, title, idx < 6));
+        media.appendChild(createMediaImage(item.cover || '', title, idx < 6));
 
         const scrim = document.createElement('div');
         scrim.className = 'card-scrim';
-        scrim.innerHTML = `<span>${item.episode ? `Ep. ${escapeHtml(item.episode)}` : 'WitAnime'}</span><span>AR</span>`;
+        scrim.innerHTML = `<span>${item.episode ? `Ep. ${escapeHtml(item.episode)}` : escapeHtml(item.provider || 'AR')}</span><span>AR</span>`;
         media.appendChild(scrim);
 
         const body = document.createElement('div');
         body.className = 'card-body';
         body.innerHTML = `
           <div class="card-title">${escapeHtml(title)}</div>
-          <div class="card-meta">Árabe · Worker</div>
+          <div class="card-meta">Árabe · ${escapeHtml(item.provider || 'OkAnime')}</div>
         `;
 
         btn.appendChild(media);
@@ -3525,20 +3676,72 @@
       });
     }
 
-    async function openArabicSearchItem(title, arUrl, epNum, cover) {
+    async function openArabicOnlyFallback(item, epNum) {
+      const loadId = ++state.activeLoadId;
+      const slug = item.slug || normalizeTitleForMatch(item.title).replace(/\s+/g, '-');
+      state.currentSlug = slug;
+      state.currentAnime = {
+        slug,
+        title: item.title,
+        cover: item.cover || '',
+        synopsis: `Reproducción directa en árabe desde ${item.provider || 'OkAnime'}.`,
+        type: 'Anime (AR)',
+        episodes: Array.from({ length: Math.max(epNum, 12) }, (_, i) => ({ number: i + 1 }))
+      };
+      state.currentEpisodeNumber = epNum;
+      state.sources = [];
+      state.arSources = [];
+      state.activeServerGroup = 'AR';
+      state.activeSourceIdx = -1;
+      state.activeArSourceIdx = 0;
+
+      hideAllMainTabs();
+      document.getElementById('watch-view').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      resetWatchViewBeforeLoad(slug, { title: item.title, cover: item.cover });
+      renderAnimeDetailSidebar(state.currentAnime, loadId);
+      renderEpisodesList();
+      renderServersBar();
+
+      const directEpUrl = item.url && (/\/episode\//i.test(item.url) || /\/watch\//i.test(item.url))
+        ? item.url
+        : '';
+      await loadArabicServersForEpisode(item.title, epNum, loadId, directEpUrl, slug);
+      if (state.arSources.length) {
+        state.activeServerGroup = 'AR';
+        state.activeArSourceIdx = 0;
+        renderServersBar();
+        playActiveSource();
+      } else {
+        const overlay = document.getElementById('player-overlay');
+        const spinner = document.getElementById('overlay-spinner');
+        if (spinner) spinner.classList.add('hidden');
+        if (overlay) overlay.classList.remove('hidden');
+        document.getElementById('overlay-msg').textContent = 'No se encontraron servidores para este episodio árabe.';
+      }
+    }
+
+    async function openArabicSearchItem(item) {
+      const title = item?.title || '';
+      const epNum = parseInt(item?.episode || '1', 10) || 1;
+      const directEpUrl = item?.url && (/\/episode\//i.test(item.url) || /\/watch\//i.test(item.url))
+        ? item.url
+        : '';
+
       try {
         const res = await apiRequest(`/api/search?query=${encodeURIComponent(title)}&page=1`);
         const first = res?.data?.media?.[0];
         if (first) {
           const slug = extractAnimeSlug(first);
-          await openAnimeBySlug(slug, epNum || 1, false, { title, cover: cover || first.cover });
-          if (arUrl && /\/watch\//i.test(arUrl)) {
-            loadArabicServersForEpisode(title, epNum || 1, state.activeLoadId, arUrl);
+          await openAnimeBySlug(slug, epNum, false, { title, cover: item.cover || first.cover });
+          if (directEpUrl) {
+            loadArabicServersForEpisode(title, epNum, state.activeLoadId, directEpUrl, item.slug || slug);
           }
           return;
         }
       } catch {}
-      showToast('No se encontró ficha ES equivalente; abre cualquier anime y carga la URL AR o subtítulos .SRT/.VTT');
+
+      await openArabicOnlyFallback(item, epNum);
     }
 
     async function handleSearch(e) {
@@ -3557,31 +3760,30 @@
 
       if (state.langMode === 'AR') {
         titleEl.textContent = `Resultados AR para "${state.searchQuery}"`;
-        subEl.textContent = 'Consultando Worker árabe (WitAnime)...';
+        subEl.textContent = 'Buscando en OkAnime y AnimeBlkom...';
         if (arBanner) {
           arBanner.classList.remove('hidden');
-          arBanner.innerHTML = '<span>Buscando en Worker Árabe...</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Cambiar a ES (AnimeAV1)</button>';
+          arBanner.innerHTML = '<span>Consultando OkAnime y AnimeBlkom...</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Cambiar a ES (AnimeAV1)</button>';
         }
         renderSkeletons('search-grid', 6);
         document.getElementById('search-pagination').classList.add('hidden');
 
         try {
-          const arRes = await fetchArabicWorkerCached(`/search?q=${encodeURIComponent(state.searchQuery)}`);
-          const items = Array.isArray(arRes?.items) ? arRes.items : [];
+          const items = await searchArabicMulti(state.searchQuery);
           if (items.length > 0) {
-            subEl.textContent = `${items.length} resultados en Árabe (Worker)`;
+            subEl.textContent = `${items.length} resultados en Árabe (OkAnime · AnimeBlkom)`;
             if (arBanner) {
-              arBanner.innerHTML = `<span>Fuente activa: Worker Árabe (${items.length} resultados).</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Ver también en ES (AnimeAV1)</button>`;
+              arBanner.innerHTML = `<span>Fuente activa: OkAnime y AnimeBlkom (${items.length} resultados).</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Buscar en ES (AnimeAV1)</button>`;
             }
             renderArabicCards('search-grid', items);
             return;
           }
           if (arBanner) {
-            arBanner.innerHTML = '<span>Sin resultados desde el Worker AR ahora mismo (count: 0). Mostrando resultados de respaldo en Español (AnimeAV1) para no bloquear tu búsqueda.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+            arBanner.innerHTML = '<span>No hubo coincidencia en AR para ese título. Mostrando resultados en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
           }
         } catch {
           if (arBanner) {
-            arBanner.innerHTML = '<span>El Worker AR tardó demasiado o falló. Mostrando resultados de respaldo en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+            arBanner.innerHTML = '<span>Error de red consultando servidores AR. Mostrando resultados en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
           }
         }
       } else if (arBanner) {
@@ -3731,7 +3933,7 @@
       document.getElementById('iframe-notice').classList.add('hidden');
       document.getElementById('downloads-row').classList.add('hidden');
       document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
-      document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (Árabe):</span><span class="section-sub">Cargando...</span>';
+      document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (OkAnime · Blkom):</span><span class="section-sub">Cargando...</span>';
       document.getElementById('ar-manual-wrap')?.classList.add('hidden');
       document.getElementById('episodes-grid').innerHTML = '';
       document.getElementById('ep-total-label').textContent = 'Episodios';
@@ -4039,9 +4241,9 @@
         saveHistory();
         searchOpenSubtitles(true);
 
-        // Cargar servidores Árabe (Worker) en paralelo sin bloquear la reproducción en Español
+        // Cargar servidores Árabe reales (OkAnime + AnimeBlkom) en paralelo sin bloquear la reproducción en Español
         const arQueryTitle = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
-        loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId);
+        loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId, '', state.currentSlug);
 
         if (!skipBroadcast) broadcastRoomState();
       } catch (err) {
@@ -4053,87 +4255,127 @@
       }
     }
 
-    function normalizeArabicServersPayload(data) {
-      const candidates = [
-        ...(Array.isArray(data?.servers) ? data.servers : []),
-        ...(Array.isArray(data?.embeds) ? data.embeds : []),
-        ...(Array.isArray(data?.sources) ? data.sources : []),
-        ...(Array.isArray(data?.links) ? data.links : []),
-        ...(Array.isArray(data?.videos) ? data.videos : [])
-      ];
-      const out = [];
-      const seen = new Set();
-      candidates.forEach((raw, idx) => {
-        const url = typeof raw === 'string' ? raw : (raw?.url || raw?.src || raw?.embed || raw?.link || '');
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return;
-        seen.add(url);
-        const name = typeof raw === 'object' && raw ? (raw.name || raw.server || raw.label || `Servidor AR #${out.length + 1}`) : `Servidor AR #${out.length + 1}`;
-        const quality = typeof raw === 'object' && raw && raw.quality ? ` ${raw.quality}` : '';
-        const direct = isDirectVideoUrl(url);
-        out.push({
-          id: `ar-${idx}`,
-          label: `${name}${quality} (AR)`,
-          url,
-          mode: direct ? 'video' : 'iframe',
-          isDirect: direct,
-          group: 'AR'
-        });
-      });
-      return out;
+    function pickBestArabicTitleMatch(entries, cleanTitle) {
+      if (!Array.isArray(entries) || !entries.length) return null;
+      const target = normalizeTitleForMatch(cleanTitle);
+      if (!target) return entries[0];
+      return (
+        entries.find(e => normalizeTitleForMatch(e.title) === target) ||
+        entries.find(e => normalizeTitleForMatch(e.slug) === target) ||
+        entries.find(e => normalizeTitleForMatch(e.title).includes(target) || target.includes(normalizeTitleForMatch(e.title))) ||
+        entries[0]
+      );
     }
 
-    async function loadArabicServersForEpisode(title, episodeNumber, loadId, manualEpisodeUrl = '') {
+    async function fetchOkAnimeEpisodeServers(slug, cleanTitle, epNum, directUrl = '') {
+      if (directUrl && /okanime\.xyz/i.test(directUrl)) {
+        const html = await fetchProxiedText(directUrl).catch(() => '');
+        return parseOkAnimeEpisodeServers(html);
+      }
+
+      const candidateSlugs = [];
+      if (slug) candidateSlugs.push(slug.replace(/-(latino|castellano|sub-espanol)$/i, ''));
+      for (const s of candidateSlugs) {
+        const html = await fetchProxiedText(`${CONFIG.okanimeBase}/episode/${encodeURIComponent(s)}-episode-${epNum}`).catch(() => '');
+        const parsed = parseOkAnimeEpisodeServers(html);
+        if (parsed.length) return parsed;
+      }
+
+      const searchHtml = await fetchProxiedText(`${CONFIG.okanimeBase}/search?q=${encodeURIComponent(cleanTitle)}`).catch(() => '');
+      const matches = parseOkAnimeSearch(searchHtml);
+      const best = pickBestArabicTitleMatch(matches, cleanTitle);
+      if (!best?.slug) return [];
+
+      const epHtml = await fetchProxiedText(`${CONFIG.okanimeBase}/episode/${encodeURIComponent(best.slug)}-episode-${epNum}`).catch(() => '');
+      const servers = parseOkAnimeEpisodeServers(epHtml);
+      if (servers.length) return servers;
+
+      // Si el episodio tiene un slug especial en la ficha del anime, leer /anime/<slug>
+      const animeHtml = await fetchProxiedText(best.url).catch(() => '');
+      const epLinks = [...String(animeHtml).matchAll(/href="(https:\/\/ww3\.okanime\.xyz\/episode\/[^"]+)"/gi)].map(m => m[1]);
+      const matchedEpUrl = epLinks.find(u => new RegExp(`episode-${epNum}(?:$|\\b)`, 'i').test(u)) || epLinks[epNum - 1];
+      if (!matchedEpUrl) return [];
+      const fallbackHtml = await fetchProxiedText(matchedEpUrl).catch(() => '');
+      return parseOkAnimeEpisodeServers(fallbackHtml);
+    }
+
+    async function fetchBlkomEpisodeServers(slug, cleanTitle, epNum, directUrl = '') {
+      if (directUrl && /animeblkom\.net/i.test(directUrl)) {
+        const html = await fetchProxiedText(directUrl).catch(() => '');
+        return parseBlkomEpisodeServers(html);
+      }
+
+      const cleanSlug = slug ? slug.replace(/-(latino|castellano|sub-espanol)$/i, '') : '';
+      if (cleanSlug) {
+        const html = await fetchProxiedText(`${CONFIG.blkomBase}/watch/${encodeURIComponent(cleanSlug)}/${epNum}`).catch(() => '');
+        const parsed = parseBlkomEpisodeServers(html);
+        if (parsed.length) return parsed;
+      }
+
+      const searchHtml = await fetchProxiedText(`${CONFIG.blkomBase}/search?query=${encodeURIComponent(cleanTitle)}`).catch(() => '');
+      const matches = parseBlkomSearch(searchHtml);
+      const best = pickBestArabicTitleMatch(matches, cleanTitle);
+      if (!best?.slug) return [];
+
+      const epHtml = await fetchProxiedText(`${CONFIG.blkomBase}/watch/${encodeURIComponent(best.slug)}/${epNum}`).catch(() => '');
+      return parseBlkomEpisodeServers(epHtml);
+    }
+
+    async function loadArabicServersForEpisode(title, episodeNumber, loadId, manualEpisodeUrl = '', slugHint = '') {
       state.arSources = [];
       state.arEpisodeStatus = 'loading';
       state.arEpisodeEmptyReason = '';
       renderArabicServersBar();
 
-      try {
-        let epUrl = (manualEpisodeUrl || '').trim();
-        if (!epUrl) {
-          const cleanTitle = String(title || '')
-            .replace(/\(?(sub\s*español|latino|castellano)\)?/gi, '')
-            .trim();
-          const searchData = await fetchArabicWorkerCached(`/search?q=${encodeURIComponent(cleanTitle || title)}`);
+      const epNum = Math.max(1, parseInt(episodeNumber || '1', 10) || 1);
+      const slug = (slugHint || state.currentSlug || '').trim();
+      const cleanTitle = String(title || slug.replace(/-/g, ' '))
+        .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
+        .trim();
+      const cacheKey = manualEpisodeUrl
+        ? `ar_ep_url:${manualEpisodeUrl}`
+        : `ar_ep:${slug || normalizeTitleForMatch(cleanTitle)}:${epNum}`;
+
+      if (!manualEpisodeUrl) {
+        const cached = readArCache(cacheKey);
+        if (Array.isArray(cached) && cached.length) {
           if (loadId !== state.activeLoadId) return;
-          const items = Array.isArray(searchData?.items) ? searchData.items : [];
-          if (!items.length) {
-            state.arEpisodeStatus = 'empty';
-            state.arEpisodeEmptyReason = 'Sin resultados del Worker AR ahora mismo';
-            renderArabicServersBar();
-            return;
-          }
-          const exactEp = items.find(it => {
-            const u = String(it?.url || '');
-            return u.includes(`-${episodeNumber}`) || u.includes(`/${episodeNumber}`);
-          }) || items[0];
-          epUrl = exactEp?.url || '';
-        }
-
-        if (!epUrl) {
-          state.arEpisodeStatus = 'empty';
-          state.arEpisodeEmptyReason = 'Sin enlace AR para este episodio';
+          state.arSources = cached;
+          state.arEpisodeStatus = 'ready';
           renderArabicServersBar();
           return;
         }
+      }
 
-        const epData = await fetchArabicWorkerCached(`/episode?url=${encodeURIComponent(epUrl)}`, Boolean(manualEpisodeUrl));
+      try {
+        const [okSrvs, blkomSrvs] = await Promise.all([
+          fetchOkAnimeEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl),
+          fetchBlkomEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl)
+        ]);
         if (loadId !== state.activeLoadId) return;
-        const parsed = normalizeArabicServersPayload(epData);
-        if (!parsed.length) {
+
+        const seen = new Set();
+        const combined = [...okSrvs, ...blkomSrvs].filter(s => {
+          if (!s?.url || seen.has(s.url)) return false;
+          seen.add(s.url);
+          return true;
+        });
+
+        if (!combined.length) {
           state.arEpisodeStatus = 'empty';
-          state.arEpisodeEmptyReason = 'El Worker AR devolvió 0 servidores';
+          state.arEpisodeEmptyReason = 'Sin coincidencia AR para este episodio';
           renderArabicServersBar();
           return;
         }
 
-        state.arSources = parsed;
+        writeArCache(cacheKey, combined);
+        state.arSources = combined;
         state.arEpisodeStatus = 'ready';
         renderArabicServersBar();
       } catch (err) {
         if (loadId !== state.activeLoadId) return;
         state.arEpisodeStatus = 'error';
-        state.arEpisodeEmptyReason = 'Worker AR no disponible ahora';
+        state.arEpisodeEmptyReason = 'Servidores AR no disponibles ahora';
         renderArabicServersBar();
       }
     }
@@ -4148,11 +4390,11 @@
       const input = document.getElementById('ar-episode-url-input');
       const url = (input?.value || '').trim();
       if (!url) {
-        showToast('Pega la URL de episodio de witanime.site');
+        showToast('Pega la URL de episodio de OkAnime o AnimeBlkom');
         return;
       }
       const title = state.currentAnime?.title || state.currentSlug;
-      loadArabicServersForEpisode(title, state.currentEpisodeNumber || 1, state.activeLoadId, url);
+      loadArabicServersForEpisode(title, state.currentEpisodeNumber || 1, state.activeLoadId, url, state.currentSlug);
     }
 
     function renderServersBar() {
@@ -4188,12 +4430,12 @@
     function renderArabicServersBar() {
       const box = document.getElementById('ar-servers-container');
       if (!box) return;
-      box.innerHTML = '<span class="group-label">Servidores AR (Árabe):</span>';
+      box.innerHTML = '<span class="group-label">Servidores AR (OkAnime · Blkom):</span>';
 
       if (state.arEpisodeStatus === 'loading') {
         const msg = document.createElement('span');
         msg.className = 'section-sub';
-        msg.textContent = 'Buscando en Worker AR...';
+        msg.textContent = 'Buscando en OkAnime y AnimeBlkom...';
         box.appendChild(msg);
         return;
       }
@@ -4225,7 +4467,7 @@
         retryBtn.textContent = 'Reintentar';
         retryBtn.onclick = () => {
           const t = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
-          loadArabicServersForEpisode(t, state.currentEpisodeNumber || 1, state.activeLoadId);
+          loadArabicServersForEpisode(t, state.currentEpisodeNumber || 1, state.activeLoadId, '', state.currentSlug);
         };
         box.appendChild(retryBtn);
       }
@@ -4234,7 +4476,7 @@
       urlToggleBtn.type = 'button';
       urlToggleBtn.className = 'btn btn-sm';
       urlToggleBtn.textContent = 'URL AR';
-      urlToggleBtn.title = 'Pegar enlace de episodio de witanime.site';
+      urlToggleBtn.title = 'Pegar enlace de episodio de OkAnime o AnimeBlkom';
       urlToggleBtn.onclick = () => toggleManualArabicUrl();
       box.appendChild(urlToggleBtn);
     }
@@ -4691,6 +4933,9 @@
         renderFavorites();
         renderContinueWatching();
       } else if (tab === 'latest') {
+        if (state.langMode === 'AR') {
+          loadLatestEpisodes({ silent: true });
+        }
         loadLatestReleases();
       } else if (tab === 'schedule') {
         loadWeeklySchedule();
