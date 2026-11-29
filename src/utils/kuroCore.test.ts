@@ -280,7 +280,14 @@ import {
   parseOkAnimeLatest,
   parseOkAnimeEpisodeServers,
   parseBlkomEpisodeServers,
-} from './kuroCore.ts';
+  parseBkVideoMp4Sources,
+  parseSendvidMp4Source,
+  parseTioAnimeSearch,
+  parseTioAnimeEpisodeVideos,
+  parseShahiidSearch,
+  parseShahiidEpisodeUrl,
+  parseShahiidEpisodeServers,
+} from './kuroCore';
 
 test('parseOkAnimeSearch & parseOkAnimeEpisodeServers extract real Arabic catalog entries and server embeds', () => {
   const searchHtml = `
@@ -345,6 +352,69 @@ test('parseBlkomSearch & parseBlkomEpisodeServers parse AnimeBlkom search cards 
   assert.equal(servers[0].label, 'Blkom · Blkom (AR)');
   assert.equal(servers[1].url, 'https://drive.google.com/file/d/xyz/preview');
 });
+
+test('parseBkVideoMp4Sources & parseSendvidMp4Source extract highest-quality direct HTML5 MP4 streams', () => {
+  const bkHtml = `
+    <video>
+      <source src="https://videos.bkvideo.site/videos/043/abc/360p.mp4?token=1" label="360p" />
+      <source src="https://videos.bkvideo.site/videos/043/abc/720p.mp4?token=2" label="720p" />
+      <source src="https://videos.bkvideo.site/videos/043/abc/1080p.mp4?token=3&amp;noip=yes" label="1080p" />
+    </video>
+  `;
+  const bkSources = parseBkVideoMp4Sources(bkHtml);
+  assert.equal(bkSources.length, 2);
+  assert.equal(bkSources[0].label, 'Blkom Directo 1080P (AR · HTML5)');
+  assert.equal(bkSources[0].url, 'https://videos.bkvideo.site/videos/043/abc/1080p.mp4?token=3&noip=yes');
+  assert.equal(bkSources[0].mode, 'video');
+  assert.equal(bkSources[0].isDirect, true);
+  assert.equal(bkSources[1].label, 'Blkom Directo 720P (AR · HTML5)');
+
+  const svHtml = `<script>var video_source = "https://videos2.sendvid.com/7b/39/tyu17ce5.mp4?rate=250k";</script>`;
+  const svSources = parseSendvidMp4Source(svHtml);
+  assert.equal(svSources.length, 1);
+  assert.equal(svSources[0].label, 'Sendvid Directo HD (AR · HTML5)');
+  assert.equal(svSources[0].url, 'https://videos2.sendvid.com/7b/39/tyu17ce5.mp4?rate=250k');
+  assert.equal(svSources[0].mode, 'video');
+});
+
+test('parseTioAnimeSearch & parseTioAnimeEpisodeVideos extract Spanish HD servers sorted by quality', () => {
+  const searchHtml = `<article><a href="/anime/ao-no-hako-season-2"><h3 class="title">Ao no Hako Season 2</h3></a></article>`;
+  const matches = parseTioAnimeSearch(searchHtml);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].slug, 'ao-no-hako-season-2');
+
+  const epHtml = `<script>var videos = [["YourUpload","https://www.yourupload.com/embed/CEIa",0,0],["Voe","https://voe.sx/e/yugq",0,0],["Netu","https://hqq.tv/player/embed_player.php?vid=1",0,1],["Mega","https://mega.nz/embed/!abc",0,0]];</script>`;
+  const vids = parseTioAnimeEpisodeVideos(epHtml);
+  assert.equal(vids.length, 3);
+  assert.equal(vids[0].label, 'TioAnime · Voe (ES HD)');
+  assert.equal(vids[1].label, 'TioAnime · Mega (ES HD)');
+  assert.equal(vids[2].label, 'TioAnime · YourUpload (ES HD)');
+});
+
+test('parseShahiidSearch, parseShahiidEpisodeUrl & parseShahiidEpisodeServers extract Megamax 1080p BDrip embeds', () => {
+  const searchHtml = `
+    <a href="https://shahiid-anime.net/seasons/ao-no-hako-season-2/" title="Ao no Hako Season 2">Ao no Hako Season 2</a>
+  `;
+  const search = parseShahiidSearch(searchHtml);
+  assert.equal(search.length, 1);
+  assert.equal(search[0].slug, 'ao-no-hako-season-2');
+
+  const seriesHtml = `
+    <a href="https://shahiid-anime.net/episodes/ao-no-hako-season-2-ep-7/">Ep 7</a>
+    <a href="https://shahiid-anime.net/episodes/ao-no-hako-season-2-ep-8/">Ep 8</a>
+  `;
+  assert.equal(
+    parseShahiidEpisodeUrl(seriesHtml, 8),
+    'https://shahiid-anime.net/episodes/ao-no-hako-season-2-ep-8/'
+  );
+
+  const epHtml = `<div class="player"><iframe src="https://share4max.com/iframe/CutUEyO7Bmtog" allowfullscreen></iframe></div>`;
+  const servers = parseShahiidEpisodeServers(epHtml);
+  assert.equal(servers.length, 1);
+  assert.equal(servers[0].label, 'Shahiid · Megamax 1080p BDrip (AR)');
+  assert.equal(servers[0].url, 'https://share4max.com/iframe/CutUEyO7Bmtog');
+});
+
 
 
 

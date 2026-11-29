@@ -1161,6 +1161,23 @@
       border-color: #4ade80;
     }
 
+    .server-col.hd-col {
+      border-color: rgba(250, 204, 21, 0.30);
+      background: linear-gradient(135deg, rgba(250, 204, 21, 0.05), rgba(139, 92, 246, 0.05));
+    }
+
+    .btn-hd-active {
+      background: #facc15;
+      border-color: #facc15;
+      color: #141004;
+      font-weight: 700;
+    }
+
+    .btn-hd-active:hover:not(:disabled) {
+      background: #fde047;
+      border-color: #fde047;
+    }
+
     .ar-manual-form {
       display: flex;
       align-items: center;
@@ -1882,7 +1899,6 @@
               id="native-video"
               class="hidden"
               controls
-              crossorigin="anonymous"
               playsinline
             ></video>
 
@@ -1962,6 +1978,13 @@
                   />
                   <button type="button" class="btn btn-sm btn-ar-active" onclick="fetchManualArabicEpisode()">Cargar AR</button>
                 </div>
+              </div>
+            </div>
+
+            <div class="server-col hd-col" id="hd-servers-panel">
+              <div id="hd-servers-container" class="control-group">
+                <span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · TioAnime · Shahiid):</span>
+                <span class="section-sub">Listos al abrir episodio</span>
               </div>
             </div>
 
@@ -2094,6 +2117,9 @@
       // Proveedores árabes reales sin bloqueo Cloudflare (vía kuro-proxy)
       okanimeBase: 'https://ww3.okanime.xyz',
       blkomBase: 'https://animeblkom.net',
+      // Proveedores extra de máxima calidad (1080p directo + TioAnime ES + Shahiid BDrip 1080p)
+      tioanimeBase: 'https://tioanime.com',
+      shahiidBase: 'https://shahiid-anime.net',
       // API Key opcional: si se configura en el futuro se enviará en headers; si está vacía no bloquea nada
       apiKey: '',
       storageKey: 'bymonta_av1_history_v1',
@@ -2105,6 +2131,7 @@
         schedule: 'bymonta_cache_schedule_v1',
         animeMap: 'bymonta_cache_anime_v1',
         arMap: 'bymonta_cache_ar_v2',
+        hdMap: 'bymonta_cache_hd_v1',
         preferImageProxy: 'bymonta_prefer_img_proxy_v1'
       },
       cacheMaxAgeMs: 12 * 60 * 60 * 1000,
@@ -2186,11 +2213,15 @@
       currentEpisodeData: null,
       sources: [],
       arSources: [],
+      hdSources: [],
       activeServerGroup: 'ES',
       activeSourceIdx: 0,
       activeArSourceIdx: -1,
+      activeHdSourceIdx: -1,
       arEpisodeStatus: '',
       arEpisodeEmptyReason: '',
+      hdEpisodeStatus: '',
+      hdEpisodeEmptyReason: '',
       hlsInstance: null,
       activeBlobSubUrl: null,
       pendingSubtitle: null,
@@ -3572,6 +3603,170 @@
       return out;
     }
 
+    function parseBkVideoMp4Sources(html) {
+      const out = [];
+      const seen = new Set();
+      const re = /<source[^>]+src="([^"]+\.mp4[^"]*)"[^>]*>/gi;
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const url = decodeBasicEntities(m[1]);
+        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        const resMatch = m[0].match(/label="(\d+p)"/i) || url.match(/\/(1080p|720p|480p|360p)\.mp4/i);
+        const q = (resMatch?.[1] || '').toLowerCase();
+        if (q === '360p' || q === '480p') continue;
+        seen.add(url);
+        out.push({
+          id: `bkmp4-${out.length}`,
+          label: `Blkom Directo ${q ? q.toUpperCase() : 'HD'} (AR · HTML5)`,
+          url,
+          mode: 'video',
+          isDirect: true,
+          group: 'HD'
+        });
+      }
+      out.sort((a, b) => {
+        const score = lbl => (lbl.includes('1080P') ? 3 : lbl.includes('720P') ? 2 : 1);
+        return score(b.label) - score(a.label);
+      });
+      return out;
+    }
+
+    function parseSendvidMp4Source(html) {
+      const srcMatch =
+        String(html || '').match(/video_source\s*=\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+        String(html || '').match(/<source[^>]+src="(https?:\/\/[^"]+\.mp4[^"]*)"/i);
+      if (!srcMatch?.[1]) return [];
+      const url = decodeBasicEntities(srcMatch[1]);
+      return [{
+        id: 'sendvid-mp4',
+        label: 'Sendvid Directo HD (AR · HTML5)',
+        url,
+        mode: 'video',
+        isDirect: true,
+        group: 'HD'
+      }];
+    }
+
+    function parseTioAnimeSearch(html) {
+      const out = [];
+      const seen = new Set();
+      const re = /<a[^>]+href="(\/anime\/([^"#?]+))"[^>]*>([\s\S]{0,600}?)<\/a>/gi;
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const slug = m[2];
+        const url = `${CONFIG.tioanimeBase}${m[1]}`;
+        if (!slug || seen.has(slug)) continue;
+        seen.add(slug);
+        const titleM = m[3].match(/<h3[^>]*>([^<]+)<\/h3>/i);
+        const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+        out.push({ slug, title, url });
+      }
+      return out;
+    }
+
+    function parseTioAnimeEpisodeVideos(html) {
+      const m = String(html || '').match(/var\s+videos\s*=\s*(\[\[[\s\S]*?\]\])\s*;/i);
+      if (!m?.[1]) return [];
+      try {
+        const rows = JSON.parse(m[1]);
+        if (!Array.isArray(rows)) return [];
+        const priority = name => {
+          const n = String(name || '').toLowerCase();
+          if (n.includes('voe')) return 90;
+          if (n.includes('mega')) return 85;
+          if (n.includes('amus') || n.includes('streamwish') || n.includes('filemoon')) return 80;
+          if (n.includes('yourupload')) return 70;
+          if (n.includes('streamsb')) return 55;
+          if (n.includes('netu')) return 20;
+          return 60;
+        };
+        rows.sort((a, b) => priority(b?.[0]) - priority(a?.[0]));
+        const out = [];
+        const seen = new Set();
+        for (const row of rows) {
+          const name = String(row?.[0] || '').trim();
+          const rawUrl = decodeBasicEntities(String(row?.[1] || '').trim());
+          if (!name || !rawUrl || !/^https?:\/\//i.test(rawUrl) || seen.has(rawUrl)) continue;
+          if (/hqq\.tv/i.test(rawUrl)) continue;
+          seen.add(rawUrl);
+          const direct = isDirectVideoUrl(rawUrl);
+          out.push({
+            id: `tio-${out.length}`,
+            label: `TioAnime · ${name} (ES HD)`,
+            url: rawUrl,
+            mode: direct ? 'video' : 'iframe',
+            isDirect: direct,
+            group: 'HD'
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+
+    function parseShahiidSearch(html) {
+      const out = [];
+      const seen = new Set();
+      const re = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"[^>]*title="([^"]*)"/gi;
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const url = m[1];
+        const slug = decodeURIComponent(m[2]);
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        out.push({ slug, title: decodeBasicEntities(m[3] || slug.replace(/-/g, ' ')), url });
+      }
+      if (!out.length) {
+        const fallbackRe = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"/gi;
+        while ((m = fallbackRe.exec(String(html || ''))) !== null) {
+          const url = m[1];
+          const slug = decodeURIComponent(m[2]);
+          if (!url || seen.has(url) || slug === 'seasons' || slug === 'series') continue;
+          seen.add(url);
+          out.push({ slug, title: slug.replace(/-/g, ' '), url });
+        }
+      }
+      return out;
+    }
+
+    function parseShahiidEpisodeUrl(html, epNum) {
+      const links = [...String(html || '').matchAll(/href="(https:\/\/shahiid-anime\.net\/episodes\/[^"]+)"/gi)].map(m => m[1]);
+      const unique = [...new Set(links)];
+      if (!unique.length) return '';
+      const padded = String(epNum).padStart(2, '0');
+      const exact = unique.find(u => {
+        const decoded = decodeURIComponent(u);
+        return (
+          new RegExp(`(?:-|ep-|الحلقة-)(?:0*${epNum})(?:-|/|\\.|$)`, 'i').test(decoded) ||
+          decoded.includes(`-${padded}-`)
+        );
+      });
+      return exact || unique[0];
+    }
+
+    function parseShahiidEpisodeServers(html) {
+      const out = [];
+      const seen = new Set();
+      const iframeRe = /<iframe[^>]+src="(https?:\/\/[^"]+)"/gi;
+      let m;
+      while ((m = iframeRe.exec(String(html || ''))) !== null) {
+        const url = decodeBasicEntities(m[1]);
+        if (!url || seen.has(url) || /google|facebook|twitter|ads/i.test(url)) continue;
+        seen.add(url);
+        const isMegamax = /share4max|megamax/i.test(url);
+        out.push({
+          id: `shahiid-${out.length}`,
+          label: isMegamax ? 'Shahiid · Megamax 1080p BDrip (AR)' : `Shahiid · FHD #${out.length + 1} (AR)`,
+          url,
+          mode: 'iframe',
+          isDirect: false,
+          group: 'HD'
+        });
+      }
+      return out;
+    }
+
     async function fetchArabicLatestMulti(force = false) {
       const cacheKey = 'ar_latest_v2';
       if (!force) {
@@ -3691,9 +3886,11 @@
       state.currentEpisodeNumber = epNum;
       state.sources = [];
       state.arSources = [];
+      state.hdSources = [];
       state.activeServerGroup = 'AR';
       state.activeSourceIdx = -1;
       state.activeArSourceIdx = 0;
+      state.activeHdSourceIdx = -1;
 
       hideAllMainTabs();
       document.getElementById('watch-view').classList.remove('hidden');
@@ -3706,10 +3903,16 @@
       const directEpUrl = item.url && (/\/episode\//i.test(item.url) || /\/watch\//i.test(item.url))
         ? item.url
         : '';
+      loadExtraHdServersForEpisode(item.title, epNum, loadId, slug);
       await loadArabicServersForEpisode(item.title, epNum, loadId, directEpUrl, slug);
       if (state.arSources.length) {
         state.activeServerGroup = 'AR';
         state.activeArSourceIdx = 0;
+        renderServersBar();
+        playActiveSource();
+      } else if (state.hdSources.length) {
+        state.activeServerGroup = 'HD';
+        state.activeHdSourceIdx = 0;
         renderServersBar();
         playActiveSource();
       } else {
@@ -3934,6 +4137,7 @@
       document.getElementById('downloads-row').classList.add('hidden');
       document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
       document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (OkAnime · Blkom):</span><span class="section-sub">Cargando...</span>';
+      document.getElementById('hd-servers-container').innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · TioAnime · Shahiid):</span><span class="section-sub">Buscando streams 1080p / HD...</span>';
       document.getElementById('ar-manual-wrap')?.classList.add('hidden');
       document.getElementById('episodes-grid').innerHTML = '';
       document.getElementById('ep-total-label').textContent = 'Episodios';
@@ -4234,6 +4438,7 @@
         state.activeServerGroup = 'ES';
         state.activeSourceIdx = 0;
         state.activeArSourceIdx = -1;
+        state.activeHdSourceIdx = -1;
 
         renderServersBar();
         renderDownloadsBar(downloads);
@@ -4241,9 +4446,10 @@
         saveHistory();
         searchOpenSubtitles(true);
 
-        // Cargar servidores Árabe reales (OkAnime + AnimeBlkom) en paralelo sin bloquear la reproducción en Español
+        // Cargar servidores Árabe (OkAnime + AnimeBlkom) y Alta Calidad (1080p Directo + TioAnime + Shahiid) en paralelo sin bloquear
         const arQueryTitle = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
         loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId, '', state.currentSlug);
+        loadExtraHdServersForEpisode(arQueryTitle, episodeNumber, loadId, state.currentSlug);
 
         if (!skipBroadcast) broadcastRoomState();
       } catch (err) {
@@ -4336,13 +4542,14 @@
         ? `ar_ep_url:${manualEpisodeUrl}`
         : `ar_ep:${slug || normalizeTitleForMatch(cleanTitle)}:${epNum}`;
 
-      if (!manualEpisodeUrl) {
+        if (!manualEpisodeUrl) {
         const cached = readArCache(cacheKey);
         if (Array.isArray(cached) && cached.length) {
           if (loadId !== state.activeLoadId) return;
           state.arSources = cached;
           state.arEpisodeStatus = 'ready';
           renderArabicServersBar();
+          extractDirectHdFromArSources(cached, loadId);
           return;
         }
       }
@@ -4372,6 +4579,7 @@
         state.arSources = combined;
         state.arEpisodeStatus = 'ready';
         renderArabicServersBar();
+        extractDirectHdFromArSources(combined, loadId);
       } catch (err) {
         if (loadId !== state.activeLoadId) return;
         state.arEpisodeStatus = 'error';
@@ -4395,36 +4603,6 @@
       }
       const title = state.currentAnime?.title || state.currentSlug;
       loadArabicServersForEpisode(title, state.currentEpisodeNumber || 1, state.activeLoadId, url, state.currentSlug);
-    }
-
-    function renderServersBar() {
-      const box = document.getElementById('servers-container');
-      if (box) {
-        box.innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
-
-        if (!state.sources.length) {
-          const empty = document.createElement('span');
-          empty.className = 'section-sub';
-          empty.textContent = 'Sin servidores ES disponibles';
-          box.appendChild(empty);
-        } else {
-          state.sources.forEach((src, idx) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            const isSelected = state.activeServerGroup === 'ES' && idx === state.activeSourceIdx;
-            btn.className = `btn btn-sm ${isSelected ? 'btn-active' : ''}`;
-            btn.textContent = src.isDirect ? `${src.label} · HTML5` : src.label;
-            btn.onclick = () => {
-              state.activeServerGroup = 'ES';
-              state.activeSourceIdx = idx;
-              renderServersBar();
-              playActiveSource();
-            };
-            box.appendChild(btn);
-          });
-        }
-      }
-      renderArabicServersBar();
     }
 
     function renderArabicServersBar() {
@@ -4481,6 +4659,215 @@
       box.appendChild(urlToggleBtn);
     }
 
+    function mergeHdSources(incoming) {
+      const seen = new Set();
+      const score = s => {
+        if (!s) return 0;
+        const lbl = (s.label || '').toLowerCase();
+        if (lbl.includes('1080p') && s.isDirect) return 100;
+        if (lbl.includes('720p') && s.isDirect) return 90;
+        if (s.isDirect) return 85;
+        if (lbl.includes('1080p') || lbl.includes('megamax')) return 75;
+        if (lbl.includes('voe') || lbl.includes('mega')) return 65;
+        return 50;
+      };
+      const all = [...incoming, ...state.hdSources].filter(s => {
+        if (!s?.url || seen.has(s.url)) return false;
+        seen.add(s.url);
+        return true;
+      });
+      all.sort((a, b) => score(b) - score(a));
+      return all;
+    }
+
+    async function extractDirectHdFromArSources(arList, loadId) {
+      if (!Array.isArray(arList) || !arList.length) return;
+      const bkSrc = arList.find(s => /bkvideo\.site\/embedvideo\//i.test(s.url || ''));
+      const svSrc = arList.find(s => /sendvid\.com\/embed\//i.test(s.url || ''));
+      const tasks = [];
+      if (bkSrc) {
+        tasks.push(
+          fetchProxiedText(bkSrc.url, 5500)
+            .then(html => parseBkVideoMp4Sources(html))
+            .catch(() => [])
+        );
+      }
+      if (svSrc) {
+        tasks.push(
+          fetchProxiedText(svSrc.url, 5500)
+            .then(html => parseSendvidMp4Source(html))
+            .catch(() => [])
+        );
+      }
+      if (!tasks.length) return;
+      const results = await Promise.all(tasks);
+      if (loadId !== state.activeLoadId) return;
+      const directList = results.flat();
+      if (!directList.length) return;
+      state.hdSources = mergeHdSources(directList);
+      state.hdEpisodeStatus = 'ready';
+      renderHdServersBar();
+    }
+
+    async function fetchTioAnimeEpisodeServers(slug, cleanTitle, epNum) {
+      const cleanSlug = slug ? slug.replace(/-(latino|castellano|sub-espanol)$/i, '') : '';
+      if (cleanSlug) {
+        const html = await fetchProxiedText(`${CONFIG.tioanimeBase}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`).catch(() => '');
+        const vids = parseTioAnimeEpisodeVideos(html);
+        if (vids.length) return vids;
+      }
+      const searchHtml = await fetchProxiedText(`${CONFIG.tioanimeBase}/directorio?q=${encodeURIComponent(cleanTitle)}`).catch(() => '');
+      const matches = parseTioAnimeSearch(searchHtml);
+      const best = pickBestArabicTitleMatch(matches, cleanTitle);
+      if (!best?.slug) return [];
+      const epHtml = await fetchProxiedText(`${CONFIG.tioanimeBase}/ver/${encodeURIComponent(best.slug)}-${epNum}`).catch(() => '');
+      return parseTioAnimeEpisodeVideos(epHtml);
+    }
+
+    async function fetchShahiidEpisodeServers(slug, cleanTitle, epNum) {
+      const cleanSlug = slug ? slug.replace(/-(latino|castellano|sub-espanol)$/i, '') : '';
+      if (cleanSlug) {
+        const seasonHtml = await fetchProxiedText(`${CONFIG.shahiidBase}/seasons/${encodeURIComponent(cleanSlug)}/`).catch(() => '');
+        const epUrl = parseShahiidEpisodeUrl(seasonHtml, epNum);
+        if (epUrl) {
+          const epHtml = await fetchProxiedText(epUrl).catch(() => '');
+          const srvs = parseShahiidEpisodeServers(epHtml);
+          if (srvs.length) return srvs;
+        }
+      }
+      const searchHtml = await fetchProxiedText(`${CONFIG.shahiidBase}/?s=${encodeURIComponent(cleanTitle)}`).catch(() => '');
+      const matches = parseShahiidSearch(searchHtml);
+      const best = pickBestArabicTitleMatch(matches, cleanTitle);
+      if (!best?.url) return [];
+      const sHtml = await fetchProxiedText(best.url).catch(() => '');
+      const epUrl = parseShahiidEpisodeUrl(sHtml, epNum);
+      if (!epUrl) return [];
+      const epHtml = await fetchProxiedText(epUrl).catch(() => '');
+      return parseShahiidEpisodeServers(epHtml);
+    }
+
+    async function loadExtraHdServersForEpisode(title, episodeNumber, loadId, slugHint = '') {
+      state.hdSources = [];
+      state.hdEpisodeStatus = 'loading';
+      state.hdEpisodeEmptyReason = '';
+      renderHdServersBar();
+
+      const epNum = Math.max(1, parseInt(episodeNumber || '1', 10) || 1);
+      const slug = (slugHint || state.currentSlug || '').trim();
+      const cleanTitle = String(title || slug.replace(/-/g, ' '))
+        .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
+        .trim();
+
+      const cacheKey = `hd_ep:${slug || normalizeTitleForMatch(cleanTitle)}:${epNum}`;
+      const cached = readArCache(cacheKey);
+      if (Array.isArray(cached) && cached.length) {
+        if (loadId !== state.activeLoadId) return;
+        state.hdSources = mergeHdSources(cached);
+        state.hdEpisodeStatus = 'ready';
+        renderHdServersBar();
+        return;
+      }
+
+      try {
+        const [tioSrvs, shahiidSrvs] = await Promise.all([
+          fetchTioAnimeEpisodeServers(slug, cleanTitle, epNum),
+          fetchShahiidEpisodeServers(slug, cleanTitle, epNum)
+        ]);
+        if (loadId !== state.activeLoadId) return;
+
+        const merged = mergeHdSources([...tioSrvs, ...shahiidSrvs]);
+        if (merged.length) {
+          state.hdSources = merged;
+          state.hdEpisodeStatus = 'ready';
+          writeArCache(cacheKey, merged);
+        } else if (!state.hdSources.length) {
+          state.hdEpisodeStatus = 'empty';
+          state.hdEpisodeEmptyReason = 'Sin servidores HD adicionales para este episodio';
+        }
+        renderHdServersBar();
+      } catch {
+        if (loadId !== state.activeLoadId) return;
+        if (!state.hdSources.length) {
+          state.hdEpisodeStatus = 'error';
+          state.hdEpisodeEmptyReason = 'Servidores HD extra no disponibles ahora';
+          renderHdServersBar();
+        }
+      }
+    }
+
+    function renderHdServersBar() {
+      const box = document.getElementById('hd-servers-container');
+      if (!box) return;
+      box.innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · TioAnime · Shahiid):</span>';
+
+      if (state.hdSources.length) {
+        state.hdSources.forEach((src, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isSelected = state.activeServerGroup === 'HD' && idx === state.activeHdSourceIdx;
+          btn.className = `btn btn-sm ${isSelected ? 'btn-hd-active' : ''}`;
+          btn.textContent = src.label;
+          btn.onclick = () => {
+            state.activeServerGroup = 'HD';
+            state.activeHdSourceIdx = idx;
+            renderServersBar();
+            playActiveSource();
+          };
+          box.appendChild(btn);
+        });
+        if (state.hdEpisodeStatus === 'loading') {
+          const more = document.createElement('span');
+          more.className = 'section-sub';
+          more.textContent = 'Buscando más fuentes HD...';
+          box.appendChild(more);
+        }
+        return;
+      }
+
+      if (state.hdEpisodeStatus === 'loading') {
+        const msg = document.createElement('span');
+        msg.className = 'section-sub';
+        msg.textContent = 'Extrayendo 1080p directo, TioAnime y Shahiid...';
+        box.appendChild(msg);
+      } else {
+        const msg = document.createElement('span');
+        msg.className = 'section-sub';
+        msg.textContent = state.hdEpisodeEmptyReason || 'Sin servidores HD adicionales';
+        box.appendChild(msg);
+      }
+    }
+
+    function renderServersBar() {
+      const box = document.getElementById('servers-container');
+      if (box) {
+        box.innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
+
+        if (!state.sources.length) {
+          const empty = document.createElement('span');
+          empty.className = 'section-sub';
+          empty.textContent = 'Sin servidores ES disponibles';
+          box.appendChild(empty);
+        } else {
+          state.sources.forEach((src, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isSelected = state.activeServerGroup === 'ES' && idx === state.activeSourceIdx;
+            btn.className = `btn btn-sm ${isSelected ? 'btn-active' : ''}`;
+            btn.textContent = src.isDirect ? `${src.label} · HTML5` : src.label;
+            btn.onclick = () => {
+              state.activeServerGroup = 'ES';
+              state.activeSourceIdx = idx;
+              renderServersBar();
+              playActiveSource();
+            };
+            box.appendChild(btn);
+          });
+        }
+      }
+      renderArabicServersBar();
+      renderHdServersBar();
+    }
+
     function renderDownloadsBar(downloads) {
       const row = document.getElementById('downloads-row');
       const box = document.getElementById('downloads-container');
@@ -4508,12 +4895,27 @@
       if (state.activeServerGroup === 'AR' && state.activeArSourceIdx >= 0) {
         return state.arSources[state.activeArSourceIdx] || null;
       }
+      if (state.activeServerGroup === 'HD' && state.activeHdSourceIdx >= 0) {
+        return state.hdSources[state.activeHdSourceIdx] || null;
+      }
       return state.sources[state.activeSourceIdx] || null;
     }
 
     function cycleNextServer() {
-      const list = state.activeServerGroup === 'AR' ? state.arSources : state.sources;
+      const list =
+        state.activeServerGroup === 'AR'
+          ? state.arSources
+          : state.activeServerGroup === 'HD'
+            ? state.hdSources
+            : state.sources;
       if (list.length <= 1) {
+        if (state.activeServerGroup === 'ES' && state.hdSources.length) {
+          state.activeServerGroup = 'HD';
+          state.activeHdSourceIdx = 0;
+          renderServersBar();
+          playActiveSource();
+          return;
+        }
         if (state.activeServerGroup === 'ES' && state.arSources.length) {
           state.activeServerGroup = 'AR';
           state.activeArSourceIdx = 0;
@@ -4526,6 +4928,8 @@
       }
       if (state.activeServerGroup === 'AR') {
         state.activeArSourceIdx = (state.activeArSourceIdx + 1) % state.arSources.length;
+      } else if (state.activeServerGroup === 'HD') {
+        state.activeHdSourceIdx = (state.activeHdSourceIdx + 1) % state.hdSources.length;
       } else {
         state.activeSourceIdx = (state.activeSourceIdx + 1) % state.sources.length;
       }

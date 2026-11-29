@@ -648,4 +648,165 @@ export function parseBlkomEpisodeServers(html: string): ArabicServerSource[] {
   return out;
 }
 
+export function parseBkVideoMp4Sources(html: string): ArabicServerSource[] {
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  const re = /<source[^>]+src="([^"]+\.mp4[^"]*)"[^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const url = decodeBasicEntities(m[1]);
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    const resMatch = m[0].match(/label="(\d+p)"/i) || url.match(/\/(1080p|720p|480p|360p)\.mp4/i);
+    const q = (resMatch?.[1] || '').toLowerCase();
+    // Skip low resolutions when seeking best quality
+    if (q === '360p' || q === '480p') continue;
+    seen.add(url);
+    out.push({
+      label: `Blkom Directo ${q ? q.toUpperCase() : 'HD'} (AR · HTML5)`,
+      url,
+      mode: 'video',
+      isDirect: true,
+    });
+  }
+  out.sort((a, b) => {
+    const score = (lbl: string) => (lbl.includes('1080P') ? 3 : lbl.includes('720P') ? 2 : 1);
+    return score(b.label) - score(a.label);
+  });
+  return out;
+}
+
+export function parseSendvidMp4Source(html: string): ArabicServerSource[] {
+  const srcMatch =
+    String(html || '').match(/video_source\s*=\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i) ||
+    String(html || '').match(/<source[^>]+src="(https?:\/\/[^"]+\.mp4[^"]*)"/i);
+  if (!srcMatch?.[1]) return [];
+  const url = decodeBasicEntities(srcMatch[1]);
+  return [
+    {
+      label: 'Sendvid Directo HD (AR · HTML5)',
+      url,
+      mode: 'video',
+      isDirect: true,
+    },
+  ];
+}
+
+export function parseTioAnimeSearch(html: string): Array<{ slug: string; title: string; url: string }> {
+  const out: Array<{ slug: string; title: string; url: string }> = [];
+  const seen = new Set<string>();
+  const re = /<a[^>]+href="(\/anime\/([^"#?]+))"[^>]*>([\s\S]{0,600}?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const slug = m[2];
+    const url = `https://tioanime.com${m[1]}`;
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const titleM = m[3].match(/<h3[^>]*>([^<]+)<\/h3>/i);
+    const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
+    out.push({ slug, title, url });
+  }
+  return out;
+}
+
+export function parseTioAnimeEpisodeVideos(html: string): ArabicServerSource[] {
+  const m = String(html || '').match(/var\s+videos\s*=\s*(\[\[[\s\S]*?\]\])\s*;/i);
+  if (!m?.[1]) return [];
+  try {
+    const rows = JSON.parse(m[1]) as Array<[string, string, number?, number?]>;
+    if (!Array.isArray(rows)) return [];
+    const out: ArabicServerSource[] = [];
+    const seen = new Set<string>();
+    const priority = (name: string) => {
+      const n = name.toLowerCase();
+      if (n.includes('voe')) return 90;
+      if (n.includes('mega')) return 85;
+      if (n.includes('amus') || n.includes('streamwish') || n.includes('filemoon')) return 80;
+      if (n.includes('yourupload')) return 70;
+      if (n.includes('streamsb')) return 55;
+      if (n.includes('netu')) return 20;
+      return 60;
+    };
+    rows.sort((a, b) => priority(String(b?.[0] || '')) - priority(String(a?.[0] || '')));
+    for (const row of rows) {
+      const name = String(row?.[0] || '').trim();
+      const rawUrl = decodeBasicEntities(String(row?.[1] || '').trim());
+      if (!name || !rawUrl || !/^https?:\/\//i.test(rawUrl) || seen.has(rawUrl)) continue;
+      if (/hqq\.tv/i.test(rawUrl)) continue;
+      seen.add(rawUrl);
+      const direct = isDirectVideoUrl(rawUrl);
+      out.push({
+        label: `TioAnime · ${name} (ES HD)`,
+        url: rawUrl,
+        mode: direct ? 'video' : 'iframe',
+        isDirect: direct,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function parseShahiidSearch(html: string): Array<{ slug: string; title: string; url: string }> {
+  const out: Array<{ slug: string; title: string; url: string }> = [];
+  const seen = new Set<string>();
+  const re = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"[^>]*title="([^"]*)"/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const url = m[1];
+    const slug = decodeURIComponent(m[2]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ slug, title: decodeBasicEntities(m[3] || slug.replace(/-/g, ' ')), url });
+  }
+  if (!out.length) {
+    const fallbackRe = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"/gi;
+    while ((m = fallbackRe.exec(String(html || ''))) !== null) {
+      const url = m[1];
+      const slug = decodeURIComponent(m[2]);
+      if (!url || seen.has(url) || slug === 'seasons' || slug === 'series') continue;
+      seen.add(url);
+      out.push({ slug, title: slug.replace(/-/g, ' '), url });
+    }
+  }
+  return out;
+}
+
+export function parseShahiidEpisodeUrl(html: string, epNum: number): string {
+  const links = [...String(html || '').matchAll(/href="(https:\/\/shahiid-anime\.net\/episodes\/[^"]+)"/gi)]
+    .map((m) => m[1]);
+  const unique = [...new Set(links)];
+  if (!unique.length) return '';
+  const padded = String(epNum).padStart(2, '0');
+  const exact = unique.find((u) => {
+    const decoded = decodeURIComponent(u);
+    return (
+      new RegExp(`(?:-|ep-|الحلقة-)(?:0*${epNum})(?:-|/|\\.|$)`, 'i').test(decoded) ||
+      decoded.includes(`-${padded}-`)
+    );
+  });
+  return exact || unique[0];
+}
+
+export function parseShahiidEpisodeServers(html: string): ArabicServerSource[] {
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  const iframeRe = /<iframe[^>]+src="(https?:\/\/[^"]+)"/gi;
+  let m: RegExpExecArray | null;
+  while ((m = iframeRe.exec(String(html || ''))) !== null) {
+    const url = decodeBasicEntities(m[1]);
+    if (!url || seen.has(url) || /google|facebook|twitter|ads/i.test(url)) continue;
+    seen.add(url);
+    const isMegamax = /share4max|megamax/i.test(url);
+    out.push({
+      label: isMegamax ? 'Shahiid · Megamax 1080p BDrip (AR)' : `Shahiid · FHD #${out.length + 1} (AR)`,
+      url,
+      mode: 'iframe',
+      isDirect: false,
+    });
+  }
+  return out;
+}
+
+
 
