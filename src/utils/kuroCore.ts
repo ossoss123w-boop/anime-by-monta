@@ -556,22 +556,203 @@ export function parseBlkomSearch(html: string): ArabicCatalogEntry[] {
   const seen = new Set<string>();
   const blocks = String(html || '').split(/class="content-inner"/i).slice(1);
   for (const blk of blocks) {
-    const chunk = blk.slice(0, 1800);
-    const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/anime\/[^"#?]+)"/i);
+    const chunk = blk.slice(0, 2200);
+    const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\/[^"#?]+)"/i);
     if (!urlM) continue;
     const url = urlM[1];
     if (seen.has(url)) continue;
     seen.add(url);
-    const slug = url.split('/anime/')[1] || '';
+    const slug = url.replace(/^https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\//i, '');
     const imgM = chunk.match(/data-original="([^"]+)"/i) || chunk.match(/<img[^>]+src="([^"]+)"/i);
     let cover = imgM?.[1] || '';
     if (cover.startsWith('/')) cover = `https://animeblkom.net${cover}`;
-    const titleM = chunk.match(/class="name"[\s\S]{0,120}<a[^>]*>([^<]+)<\/a>/i);
+    const titleM = chunk.match(/class="name"[\s\S]{0,160}<a[^>]*>([^<]+)<\/a>/i);
     const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
     out.push({ provider: 'AnimeBlkom', slug, title, url, cover });
   }
   return out;
 }
+
+export function parseOkAnimeSearchJson(rawJsonOrData: unknown): ArabicCatalogEntry[] {
+  try {
+    const arr = typeof rawJsonOrData === 'string' ? JSON.parse(rawJsonOrData) : rawJsonOrData;
+    if (!Array.isArray(arr)) return [];
+    const out: ArabicCatalogEntry[] = [];
+    const seen = new Set<string>();
+    for (const item of arr) {
+      const slug = String(item?.slug || '').trim();
+      const name = decodeBasicEntities(item?.name || slug.replace(/-/g, ' '));
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      out.push({
+        provider: 'OkAnime',
+        slug,
+        title: name,
+        url: `https://ww3.okanime.xyz/anime/${slug}`,
+        cover: String(item?.poster || '').trim(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function normalizeForStrictMatch(raw: string | null | undefined): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\(?(sub\s*español|latino|castellano|español|arabic|مترجم|اون لاين)\)?/gi, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SEQUEL_OR_SPINOFF_TOKENS = new Set([
+  'boruto',
+  'shippuden',
+  'shippuuden',
+  'movie',
+  'ova',
+  'special',
+  'recap',
+  'alternative',
+  'alicization',
+  'underworld',
+  'progressive',
+  'extra',
+  'ii',
+  'iii',
+  'iv',
+  '2',
+  '3',
+  '4',
+  '2nd',
+  '3rd',
+  '4th',
+  'season',
+  'part',
+  'final',
+  'last',
+]);
+
+export function pickStrictTitleMatch<T extends { title?: string; slug?: string }>(
+  entries: T[] | null | undefined,
+  cleanTitle: string
+): T | null {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const target = normalizeForStrictMatch(cleanTitle);
+  if (!target) return null;
+
+  const targetTokens = target.split(' ').filter(Boolean);
+  const targetTokenSet = new Set(targetTokens);
+
+  let bestEntry: T | null = null;
+  let bestScore = -1;
+
+  for (const entry of entries) {
+    const candTitle = normalizeForStrictMatch(entry?.title || '');
+    const candSlug = normalizeForStrictMatch((entry?.slug || '').replace(/-/g, ' '));
+    const cand = candTitle || candSlug;
+    if (!cand) continue;
+
+    if (candTitle === target || candSlug === target) {
+      return entry;
+    }
+
+    const candTokens = cand.split(' ').filter(Boolean);
+    const candTokenSet = new Set(candTokens);
+
+    let overlap = 0;
+    for (const t of targetTokenSet) {
+      if (candTokenSet.has(t)) overlap++;
+    }
+    if (overlap === 0) continue;
+
+    const union = new Set([...targetTokenSet, ...candTokenSet]).size;
+    let score = (overlap / Math.max(1, targetTokenSet.size)) * 0.65 + (overlap / Math.max(1, union)) * 0.35;
+
+    // Penalize sequel/spinoff/movie tokens present in candidate but absent in query (e.g. "Naruto" must not match "Boruto: Naruto Next Generations" or "Naruto Movie 1")
+    let mismatchQualifier = false;
+    for (const ct of candTokenSet) {
+      if (SEQUEL_OR_SPINOFF_TOKENS.has(ct) && !targetTokenSet.has(ct)) {
+        mismatchQualifier = true;
+        break;
+      }
+    }
+    for (const tt of targetTokenSet) {
+      if (SEQUEL_OR_SPINOFF_TOKENS.has(tt) && !candTokenSet.has(tt)) {
+        mismatchQualifier = true;
+        break;
+      }
+    }
+
+    if (mismatchQualifier) {
+      score -= 0.48;
+    }
+
+    // Require high confidence so unrelated titles are never returned
+    if (score > bestScore && score >= 0.55) {
+      bestScore = score;
+      bestEntry = entry;
+    }
+  }
+
+  return bestEntry;
+}
+
+export function parseShahiidSeasonUrls(html: string): string[] {
+  const links = [...String(html || '').matchAll(/href="(https:\/\/shahiid-anime\.net\/seasons\/[^"#?]+)"/gi)]
+    .map((m) => m[1])
+    .filter((u) => !/\/seasons\/(?:page\/\d+\/|feed\/)?$/i.test(u));
+  return [...new Set(links)];
+}
+
+export function parseMonosChinosEpisodeServers(
+  html: string,
+  decodeBase64: (b64: string) => string = (b64) => Buffer.from(b64, 'base64').toString('utf8')
+): ArabicServerSource[] {
+  const out: ArabicServerSource[] = [];
+  const seen = new Set<string>();
+  const re = /data-player="([^"]+)"[^>]*>([^<]+)</gi;
+  let m: RegExpExecArray | null;
+  const priority = (name: string) => {
+    const n = name.toLowerCase();
+    if (n.includes('voe')) return 95;
+    if (n.includes('filemoon')) return 90;
+    if (n.includes('mp4upload')) return 85;
+    if (n.includes('ok')) return 80;
+    if (n.includes('uqload')) return 75;
+    if (n.includes('goodstream')) return 70;
+    if (n.includes('dood')) return 55;
+    return 60;
+  };
+  const rawList: Array<{ name: string; url: string }> = [];
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const b64 = m[1].trim();
+    const name = decodeBasicEntities(m[2]);
+    try {
+      let decoded = decodeBase64(b64).trim();
+      if (decoded.startsWith('http://ok.ru/')) decoded = decoded.replace(/^http:\/\//i, 'https://');
+      if (!/^https?:\/\//i.test(decoded) || seen.has(decoded)) continue;
+      seen.add(decoded);
+      rawList.push({ name: name || `Servidor #${rawList.length + 1}`, url: decoded });
+    } catch {
+      // ignore invalid base64
+    }
+  }
+  rawList.sort((a, b) => priority(b.name) - priority(a.name));
+  for (const row of rawList) {
+    const direct = isDirectVideoUrl(row.url);
+    out.push({
+      label: `MonosChinos · ${row.name.toUpperCase()} (ES HD)`,
+      url: row.url,
+      mode: direct ? 'video' : 'iframe',
+      isDirect: direct,
+    });
+  }
+  return out;
+}
+
 
 export function parseOkAnimeLatest(html: string): ArabicCatalogEntry[] {
   const out: ArabicCatalogEntry[] = [];

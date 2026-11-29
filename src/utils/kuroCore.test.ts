@@ -287,6 +287,10 @@ import {
   parseShahiidSearch,
   parseShahiidEpisodeUrl,
   parseShahiidEpisodeServers,
+  parseOkAnimeSearchJson,
+  pickStrictTitleMatch,
+  parseShahiidSeasonUrls,
+  parseMonosChinosEpisodeServers,
 } from './kuroCore';
 
 test('parseOkAnimeSearch & parseOkAnimeEpisodeServers extract real Arabic catalog entries and server embeds', () => {
@@ -337,11 +341,16 @@ test('parseBlkomSearch & parseBlkomEpisodeServers parse AnimeBlkom search cards 
       <div class="poster"><a href="https://animeblkom.net/anime/sword-art-online"><img class="lazy" data-original="/uploads/sao.jpg"></a></div>
       <div class="info"><div class="name"><a href="https://animeblkom.net/anime/sword-art-online">Sword Art Online</a></div></div>
     </div>
+    <div class="content-inner">
+      <div class="poster"><a href="https://animeblkom.net/movie/the-last-naruto-the-movie"><img class="lazy" data-original="/uploads/last.jpg"></a></div>
+      <div class="info"><div class="name"><a href="https://animeblkom.net/movie/the-last-naruto-the-movie">The Last: Naruto the Movie</a></div></div>
+    </div>
   `;
   const list = parseBlkomSearch(searchHtml);
-  assert.equal(list.length, 1);
+  assert.equal(list.length, 2);
   assert.equal(list[0].cover, 'https://animeblkom.net/uploads/sao.jpg');
   assert.equal(list[0].slug, 'sword-art-online');
+  assert.equal(list[1].slug, 'the-last-naruto-the-movie');
 
   const epHtml = `
     <span class="server active"><a data-src="https://bkvideo.site/embedvideo/123?s=abc">Blkom</a></span>
@@ -414,6 +423,44 @@ test('parseShahiidSearch, parseShahiidEpisodeUrl & parseShahiidEpisodeServers ex
   assert.equal(servers[0].label, 'Shahiid · Megamax 1080p BDrip (AR)');
   assert.equal(servers[0].url, 'https://share4max.com/iframe/CutUEyO7Bmtog');
 });
+
+test('pickStrictTitleMatch rejects Boruto/movies/unrelated shows when user asks for Naruto', () => {
+  const okResults = parseOkAnimeSearchJson([
+    { name: 'Boruto: Naruto Next Generations', slug: 'boruto-naruto-next-generations', poster: 'https://img/b.jpg' },
+    { name: 'Naruto Movie 1: Dai Katsugeki!!', slug: 'naruto-movie-1', poster: 'https://img/m.jpg' },
+  ]);
+  assert.equal(okResults.length, 2);
+  assert.equal(pickStrictTitleMatch(okResults, 'Naruto'), null);
+
+  const exactList = [
+    ...okResults,
+    { title: 'Naruto', slug: 'naruto' },
+  ];
+  assert.equal(pickStrictTitleMatch(exactList, 'Naruto')?.slug, 'naruto');
+  assert.equal(pickStrictTitleMatch([{ title: 'Sword Art Online II', slug: 'sword-art-online-ii' }], 'Sword Art Online'), null);
+});
+
+test('parseShahiidSeasonUrls & parseMonosChinosEpisodeServers decode season links and base64 HD players', () => {
+  const seriesHtml = `
+    <a href="https://shahiid-anime.net/seasons/page/2/">Next</a>
+    <a href="https://shahiid-anime.net/seasons/naruto-sub/">Naruto Season 1</a>
+  `;
+  assert.deepEqual(parseShahiidSeasonUrls(seriesHtml), ['https://shahiid-anime.net/seasons/naruto-sub/']);
+
+  const voeB64 = Buffer.from('https://voe.sx/e/chrlqr49k3gz').toString('base64');
+  const okB64 = Buffer.from('http://ok.ru/videoembed/6169605638687').toString('base64');
+  const mcHtml = `
+    <li data-player="${okB64}">ok</li>
+    <li data-player="${voeB64}">voe</li>
+  `;
+  const servers = parseMonosChinosEpisodeServers(mcHtml);
+  assert.equal(servers.length, 2);
+  assert.equal(servers[0].label, 'MonosChinos · VOE (ES HD)');
+  assert.equal(servers[0].url, 'https://voe.sx/e/chrlqr49k3gz');
+  assert.equal(servers[1].label, 'MonosChinos · OK (ES HD)');
+  assert.equal(servers[1].url, 'https://ok.ru/videoembed/6169605638687');
+});
+
 
 
 
