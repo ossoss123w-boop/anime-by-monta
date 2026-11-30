@@ -6380,6 +6380,24 @@
       errBox.classList.remove('hidden');
     }
 
+    function formatCloudErrorMessage(err, fallback) {
+      const raw = err?.message || '';
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed?.error) {
+            if (String(parsed.error).toLowerCase().includes('permission')) {
+              return 'Sin permisos en Firestore o sesión pendiente de refrescar. Recarga la página o verifica tu correo.';
+            }
+            return String(parsed.error);
+          }
+        } catch {}
+      }
+      return raw || fallback || 'Error en la operación.';
+    }
+
+    const DEFAULT_AVATAR_URI = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='40' fill='%2325283d'/%3E%3Ccircle cx='40' cy='31' r='13' fill='%239b87ff'/%3E%3Cpath d='M16 68c4-13 15-19 24-19s20 6 24 19' fill='%237c5cff'/%3E%3C/svg%3E";
+
     function mapFirebaseAuthError(err) {
       const code = err?.code || '';
       if (code === 'auth/popup-closed-by-user') return 'Inicio de sesión cancelado.';
@@ -6782,12 +6800,8 @@
       if (myUserEl) myUserEl.textContent = `@${snap.user.username || 'usuario'}`;
       if (myAvatarEl) {
         const safeUrl = NET.sanitizeHttpUrl(snap.user.photoURL, false);
-        if (safeUrl) {
-          myAvatarEl.src = safeUrl;
-          myAvatarEl.classList.remove('hidden');
-        } else {
-          myAvatarEl.removeAttribute('src');
-        }
+        myAvatarEl.src = safeUrl || DEFAULT_AVATAR_URI;
+        myAvatarEl.classList.remove('hidden');
       }
       if (uInput && document.activeElement !== uInput) uInput.value = snap.user.username || '';
       if (dInput && document.activeElement !== dInput) dInput.value = snap.user.displayName || '';
@@ -6810,7 +6824,7 @@
         await window.BYMONTA_CLOUD.updateMyProfile({ username, displayName, photoUrl, bio });
         showToast('Perfil actualizado');
       } catch (err) {
-        showToast(err?.message || 'Error guardando perfil');
+        showToast(formatCloudErrorMessage(err, 'Error guardando perfil'));
       }
     }
 
@@ -6833,7 +6847,7 @@
         state.socialSearchResults = results || [];
         renderUserSearchResults(getCloudState());
       } catch (err) {
-        showToast(err?.message || 'No se pudo buscar perfiles');
+        showToast(formatCloudErrorMessage(err, 'No se pudo buscar perfiles'));
       }
     }
 
@@ -6866,7 +6880,7 @@
         img.className = 'user-mini-avatar';
         img.alt = prof.displayName || prof.username;
         const safeAvatar = NET.sanitizeHttpUrl(prof.photoUrl, false);
-        if (safeAvatar) img.src = safeAvatar;
+        img.src = safeAvatar || DEFAULT_AVATAR_URI;
 
         const textWrap = document.createElement('div');
         textWrap.style.minWidth = '0';
@@ -6919,7 +6933,7 @@
         const res = await window.BYMONTA_CLOUD.sendFriendRequest(profile);
         showToast(res === 'accepted' ? 'Ya sois amigos' : `Solicitud enviada a @${profile.username}`);
       } catch (err) {
-        showToast(err?.message || 'Error enviando solicitud');
+        showToast(formatCloudErrorMessage(err, 'Error enviando solicitud'));
       }
     }
 
@@ -6974,7 +6988,7 @@
         const img = document.createElement('img');
         img.className = 'user-mini-avatar';
         const safePhoto = NET.sanitizeHttpUrl(otherPhoto, false);
-        if (safePhoto) img.src = safePhoto;
+        img.src = safePhoto || DEFAULT_AVATAR_URI;
         const textWrap = document.createElement('div');
         textWrap.innerHTML = `
           <strong style="display:block;font-size:0.86rem;">${escapeHtml(otherName)}</strong>
@@ -7043,7 +7057,7 @@
         const img = document.createElement('img');
         img.className = 'user-mini-avatar';
         const safePhoto = NET.sanitizeHttpUrl(friendProf.photoUrl, false);
-        if (safePhoto) img.src = safePhoto;
+        img.src = safePhoto || DEFAULT_AVATAR_URI;
         const textWrap = document.createElement('div');
         textWrap.innerHTML = `
           <strong style="display:block;font-size:0.88rem;">${escapeHtml(friendProf.displayName)}</strong>

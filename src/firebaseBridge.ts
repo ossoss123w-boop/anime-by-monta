@@ -187,7 +187,7 @@ const LIMITS = {
   TITLE_MAX: 300,
   COVER_MAX: 600,
   TYPE_MAX: 60,
-  URL_MAX: 1200,
+  URL_MAX: 2000,
   CHAT_TEXT_MAX: 1000,
   ROOM_TEXT_MAX: 800,
   EPISODE_MIN: 1,
@@ -353,9 +353,23 @@ function clearPendingUsername(): void {
   }
 }
 
-async function ensureUserProfile(user: User): Promise<void> {
+async function ensureFreshVerifiedToken(user: User, force = false): Promise<void> {
+  if (!user.emailVerified) return;
+  try {
+    const tokenRes = await user.getIdTokenResult(force);
+    if (tokenRes?.claims?.email_verified !== true) {
+      await user.getIdToken(true);
+    }
+  } catch {
+    await user.getIdToken(true).catch(() => '');
+  }
+}
+
+async function ensureUserProfile(user: User, retried = false): Promise<void> {
   if (!isVerifiedUser(user)) return;
   if (profileEnsuredUid === user.uid) return;
+
+  await ensureFreshVerifiedToken(user, retried);
 
   const userPath = `users/${user.uid}`;
   const pubPath = `publicProfiles/${user.uid}`;
@@ -410,20 +424,20 @@ async function ensureUserProfile(user: User): Promise<void> {
         username: resolvedUsername,
         usernameLower: resolvedUsername.toLowerCase(),
         displayName: clip(existing.displayName, LIMITS.DISPLAY_NAME_MAX, fallbackName),
-        photoUrl: safeImageUrl(existing.photoUrl ?? fallbackPhoto),
+        photoUrl: safeImageUrl(existing.photoUrl ?? existing.photoURL ?? fallbackPhoto),
         bio: clip(existing.bio, LIMITS.BIO_MAX, ''),
       };
       const needsSchemaUpgrade =
         !existing.username ||
         !existing.usernameLower ||
-        typeof existing.bio !== 'string';
+        typeof existing.bio !== 'string' ||
+        'email' in existing ||
+        'photoURL' in existing ||
+        !existing.createdAt;
       if (needsSchemaUpgrade) {
-        await updateDoc(userRef, {
-          username: finalProfile.username,
-          usernameLower: finalProfile.usernameLower,
-          displayName: finalProfile.displayName,
-          photoUrl: finalProfile.photoUrl,
-          bio: finalProfile.bio,
+        await setDoc(userRef, {
+          ...finalProfile,
+          createdAt: existing.createdAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
@@ -444,16 +458,15 @@ async function ensureUserProfile(user: User): Promise<void> {
         const pubData = pubSnap.data() || {};
         if (
           pubData.username !== finalProfile.username ||
+          pubData.usernameLower !== finalProfile.usernameLower ||
           pubData.displayName !== finalProfile.displayName ||
           pubData.photoUrl !== finalProfile.photoUrl ||
-          pubData.bio !== finalProfile.bio
+          pubData.bio !== finalProfile.bio ||
+          !pubData.createdAt
         ) {
-          await updateDoc(pubRef, {
-            username: finalProfile.username,
-            usernameLower: finalProfile.usernameLower,
-            displayName: finalProfile.displayName,
-            photoUrl: finalProfile.photoUrl,
-            bio: finalProfile.bio,
+          await setDoc(pubRef, {
+            ...finalProfile,
+            createdAt: pubData.createdAt || serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         }
@@ -474,6 +487,10 @@ async function ensureUserProfile(user: User): Promise<void> {
     }
     profileEnsuredUid = user.uid;
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (!retried && msg.toLowerCase().includes('permission')) {
+      return ensureUserProfile(user, true);
+    }
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 }
@@ -670,13 +687,25 @@ async function searchUsersByUsername(rawQuery: string): Promise<CloudUserProfile
   }
   await ensureUserProfile(user);
 
-  const qStr = String(rawQuery || '')
-    .trim()
-    .toLowerCase()
+  const rawTrim = String(rawQuery || '').trim().toLowerCase();
+  const qStr = rawTrim
     .replace(/^@+/, '')
     .replace(/[^a-z0-9_.\-]/g, '');
 
   const path = 'publicProfiles';
+  const mapDoc = (d: { id: string; data: () => Record<string, unknown> }): CloudUserProfile => {
+    const data = d.data();
+    return {
+      uid: String(data.uid || d.id),
+      username: String(data.username || 'usuario'),
+      usernameLower: String(data.usernameLower || ''),
+      displayName: String(data.displayName || data.username || 'Usuario'),
+      photoUrl: String(data.photoUrl || ''),
+      bio: String(data.bio || ''),
+      updatedAtMs: timestampToMs(data.updatedAt),
+    };
+  };
+
   try {
     const colRef = collection(db, 'publicProfiles');
     const qRef = qStr
@@ -684,24 +713,24 @@ async function searchUsersByUsername(rawQuery: string): Promise<CloudUserProfile
           colRef,
           where('usernameLower', '>=', qStr),
           where('usernameLower', '<=', `${qStr}\uf8ff`),
-          limit(15)
+          limit(20)
         )
-      : query(colRef, limit(15));
-    const snap = await getDocs(qRef);
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          uid: String(data.uid || d.id),
-          username: String(data.username || 'usuario'),
-          usernameLower: String(data.usernameLower || ''),
-          displayName: String(data.displayName || data.username || 'Usuario'),
-          photoUrl: String(data.photoUrl || ''),
-          bio: String(data.bio || ''),
-          updatedAtMs: timestampToMs(data.updatedAt),
-        };
-      })
-      .filter((p) => p.uid !== user.uid);
+      : query(colRef, where('usernameLower', '>=', ''), limit(20));
+
+    let list = (await getDocs(qRef)).docs.map(mapDoc).filter((p) => p.uid !== user.uid);
+
+    if (qStr && list.length === 0) {
+      const broadSnap = await getDocs(query(colRef, where('usernameLower', '>=', ''), limit(20)));
+      list = broadSnap.docs
+        .map(mapDoc)
+        .filter(
+          (p) =>
+            p.uid !== user.uid &&
+            (p.usernameLower.includes(qStr) || p.displayName.toLowerCase().includes(rawTrim))
+        );
+    }
+
+    return list;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1473,6 +1502,9 @@ async function resendVerificationEmail(): Promise<void> {
 async function refreshEmailVerification(): Promise<boolean> {
   if (!auth.currentUser) return false;
   await reload(auth.currentUser);
+  if (auth.currentUser.emailVerified) {
+    await auth.currentUser.getIdToken(true);
+  }
   await applySignedInUser(auth.currentUser);
   return Boolean(auth.currentUser.emailVerified);
 }

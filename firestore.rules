@@ -167,7 +167,7 @@ service cloud.firestore {
         && data.serverGroup in ['ES', 'AR', 'HD']
         && data.serverIdx is int && data.serverIdx >= -1 && data.serverIdx <= 200
         && data.serverLabel is string && data.serverLabel.size() <= 160
-        && data.serverUrl is string && data.serverUrl.size() <= 1200
+        && data.serverUrl is string && data.serverUrl.size() <= 2000
         && data.playbackState in ['playing', 'paused']
         && data.positionSeconds is int && data.positionSeconds >= 0 && data.positionSeconds <= 86400
         && data.playbackUpdatedAtMs is int && data.playbackUpdatedAtMs >= 0
@@ -201,10 +201,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && incoming().uid == userId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'photoUrl', 'bio', 'updatedAt']);
+        && (
+          (incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'photoUrl', 'bio', 'updatedAt']))
+          ||
+          (!('usernameLower' in existing())
+            && ((!('createdAt' in existing()) && incoming().createdAt == request.time) || incoming().createdAt == existing().createdAt))
+        );
       allow delete: if false;
 
       match /favorites/{favId} {
@@ -248,17 +254,23 @@ service cloud.firestore {
 
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isSignedIn() && request.query.limit <= 20 && existing().uid is string && existing().usernameLower is string;
+      allow list: if isSignedIn() && request.query.limit <= 20 && existing().usernameLower is string && existing().usernameLower >= '';
       allow create: if isValidId(userId) && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && incoming().uid == userId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'photoUrl', 'bio', 'updatedAt']);
+        && (
+          (incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'photoUrl', 'bio', 'updatedAt']))
+          ||
+          (!('usernameLower' in existing())
+            && ((!('createdAt' in existing()) && incoming().createdAt == request.time) || incoming().createdAt == existing().createdAt))
+        );
       allow delete: if false;
     }
 

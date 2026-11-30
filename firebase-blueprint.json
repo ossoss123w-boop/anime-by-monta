@@ -308,7 +308,7 @@
         "serverGroup": { "type": "string", "enum": ["ES", "AR", "HD"] },
         "serverIdx": { "type": "integer" },
         "serverLabel": { "type": "string", "maxLength": 160 },
-        "serverUrl": { "type": "string", "maxLength": 1200 },
+        "serverUrl": { "type": "string", "maxLength": 2000 },
         "playbackState": { "type": "string", "enum": ["playing", "paused"] },
         "positionSeconds": { "type": "integer" },
         "playbackUpdatedAtMs": { "type": "integer" },
