@@ -9,67 +9,14 @@
   <meta property="og:description" content="Catálogo de anime en español, favoritos, historial de episodios, reproductor HTML5 con subtítulos ES/AR y salas Watch2Together." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://*.firebaseapp.com; frame-src 'self' https: http:; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob:; connect-src 'self' https: wss: ws: blob:;" />
+  <meta name="referrer" content="no-referrer" />
   <link rel="icon" type="image/png" href="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png" />
-  <link rel="preconnect" href="https://kuro-proxy.ossoss123w.workers.dev" crossorigin />
-  <link rel="preconnect" href="https://animeav1.ahmedrangel.com" crossorigin />
-  <link rel="preconnect" href="https://cdn.animeav1.com" crossorigin />
-  <link rel="preconnect" href="https://graphql.anilist.co" crossorigin />
-  <link rel="preconnect" href="https://s4.anilist.co" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <script>
-    /* Prefetch inmediato a t=0ms antes de parsear CSS/módulos, con carrera proxy vs directo */
-    (function () {
-      var API = 'https://animeav1.ahmedrangel.com';
-      var PROXY = 'https://kuro-proxy.ossoss123w.workers.dev/?url=';
-      function fetchJsonFast(url, timeoutMs) {
-        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var tid = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 3800) : null;
-        return fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl ? ctrl.signal : undefined })
-          .then(function (r) {
-            if (tid) clearTimeout(tid);
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.json();
-          });
-      }
-      function hedgedGet(targetUrl) {
-        var pProxy = fetchJsonFast(PROXY + encodeURIComponent(targetUrl), 3800);
-        return new Promise(function (resolve, reject) {
-          var settled = false;
-          var errs = 0;
-          var pDirect = null;
-          function done(data) {
-            if (!settled) { settled = true; clearTimeout(hedge); resolve(data); }
-          }
-          function fail(err) {
-            errs++;
-            if (!settled && errs >= 2) reject(err);
-          }
-          pProxy.then(done).catch(function (e) {
-            if (!pDirect) {
-              clearTimeout(hedge);
-              pDirect = fetchJsonFast(targetUrl, 3800);
-              pDirect.then(done).catch(fail);
-            } else {
-              fail(e);
-            }
-          });
-          var hedge = setTimeout(function () {
-            if (!settled && !pDirect) {
-              pDirect = fetchJsonFast(targetUrl, 3800);
-              pDirect.then(done).catch(fail);
-            }
-          }, 120);
-        });
-      }
-      window.__BYMONTA_PREFETCH__ = {
-        latest: hedgedGet(API + '/api/list/latest-episodes').catch(function () { return null; }),
-        popular: hedgedGet(API + '/api/search/by-url?url=' + encodeURIComponent('https://animeav1.com/catalogo?order=popular&page=1')).catch(function () { return null; })
-      };
-    })();
-  </script>
+  <script type="module" src="/src/services/providerGateway.ts"></script>
   <script type="module" src="/src/firebaseBridge.ts"></script>
   <style>
     :root {
@@ -1563,6 +1510,255 @@
       .hero-nav { right: 1rem; bottom: 1rem; }
     }
 
+    /* NAV BADGE, CONTINUE PROGRESS, MODAL AUTH & SOCIAL */
+    .nav-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      margin-left: 4px;
+      border-radius: 999px;
+      background: var(--accent-rose);
+      color: #0b0c12;
+      font-size: 0.7rem;
+      font-weight: 800;
+      vertical-align: middle;
+    }
+
+    .continue-progress-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+      margin-top: 0.4rem;
+    }
+
+    .continue-progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-rose));
+      border-radius: 999px;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 7, 12, 0.82);
+      backdrop-filter: blur(10px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      z-index: 500;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: #141724;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 1.45rem;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .modal-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.45rem;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border-hairline);
+    }
+
+    .modal-tab {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      padding: 0.5rem;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+
+    .modal-tab.active {
+      background: var(--accent);
+      color: #0b0c12;
+    }
+
+    .auth-divider {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      color: var(--text-muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .auth-divider::before,
+    .auth-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border-hairline);
+    }
+
+    .auth-error {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      border-radius: 8px;
+      padding: 0.6rem 0.8rem;
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+
+    .social-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      .social-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .social-card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 1.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .profile-head {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+    }
+
+    .profile-avatar-lg {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--border-strong);
+      background: #1b1f31;
+      flex-shrink: 0;
+    }
+
+    .social-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .social-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.7rem;
+      padding: 0.65rem 0.75rem;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .social-item-left {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .social-item-avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #1a1e2f;
+      flex-shrink: 0;
+    }
+
+    .social-item-meta {
+      min-width: 0;
+    }
+
+    .social-item-meta strong {
+      display: block;
+      font-size: 0.9rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .social-item-meta small {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .friend-chat-shell {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      display: flex;
+      flex-direction: column;
+      height: 520px;
+      overflow: hidden;
+    }
+
+    .chat-msg.mine {
+      align-self: flex-end;
+      background: rgba(155, 135, 255, 0.2);
+      border: 1px solid rgba(155, 135, 255, 0.35);
+      max-width: 82%;
+    }
+
+    .chat-msg.theirs {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.06);
+      max-width: 82%;
+    }
+
+    .chat-invite-card {
+      margin-top: 0.45rem;
+      padding: 0.55rem 0.7rem;
+      border-radius: 8px;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
@@ -1590,12 +1786,13 @@
           <button type="button" class="nav-link" id="nav-schedule" onclick="switchTab('schedule')">Calendario</button>
           <button type="button" class="nav-link" id="nav-explore" onclick="switchTab('explore')">Explorar</button>
           <button type="button" class="nav-link" id="nav-w2g" onclick="switchTab('w2g')">Watch2Together</button>
+          <button type="button" class="nav-link" id="nav-social" onclick="switchTab('social')">Amigos y Perfil <span id="friend-req-badge" class="nav-badge hidden">0</span></button>
         </div>
 
         <form class="search-form" onsubmit="handleSearch(event)">
           <div class="provider-toggle" role="group" aria-label="Idioma y fuente de anime">
-            <button type="button" id="provider-btn-es" class="provider-btn active" onclick="setProviderMode('ES')" title="Proveedor principal Español (AnimeAV1)">ES</button>
-            <button type="button" id="provider-btn-ar" class="provider-btn" onclick="setProviderMode('AR')" title="Proveedores Árabes (OkAnime · AnimeBlkom)">AR</button>
+            <button type="button" id="provider-btn-es" class="provider-btn active" onclick="setProviderMode('ES')" title="Proveedor principal Español">ES</button>
+            <button type="button" id="provider-btn-ar" class="provider-btn" onclick="setProviderMode('AR')" title="Proveedores Árabes">AR</button>
           </div>
           <input
             id="search-input"
@@ -1608,12 +1805,12 @@
       </nav>
 
       <div class="nav-right-actions">
-        <button type="button" class="nav-cta" onclick="playRandom()">Aleatorio</button>
         <div id="auth-area" class="auth-area">
-          <button type="button" id="auth-signin-btn" class="btn btn-sm btn-primary" onclick="handleCloudSignIn()">Entrar</button>
+          <button type="button" id="auth-signin-btn" class="btn btn-sm btn-primary" onclick="openAuthModal('login')">Entrar</button>
           <div id="auth-user-pill" class="auth-pill hidden">
             <img id="auth-avatar" class="auth-avatar" src="" alt="Avatar de usuario" referrerpolicy="no-referrer" />
             <span id="auth-user-name" class="auth-user-name"></span>
+            <button type="button" class="btn btn-sm" onclick="switchTab('social')">Perfil</button>
             <button type="button" class="btn btn-sm" onclick="handleCloudSignOut()">Salir</button>
           </div>
         </div>
@@ -1622,13 +1819,23 @@
   </header>
 
   <main>
+    <!-- VERIFICATION BANNER IF REGISTERED WITH EMAIL -->
+    <div id="cloud-verify-banner" class="cloud-banner hidden" role="status" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.09);color:#fde68a;">
+      <span id="cloud-verify-text">Hemos enviado un correo de verificación. Ábrelo y luego pulsa "Ya verifiqué mi correo" para activar favoritos, historial y chat.</span>
+      <div class="control-group">
+        <button type="button" class="btn btn-sm" onclick="handleResendVerification()">Reenviar correo</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="handleCheckVerification()">Ya verifiqué mi correo</button>
+        <button type="button" class="btn btn-sm" onclick="handleCloudSignOut()">Salir</button>
+      </div>
+    </div>
+
     <!-- APARTADO: INICIO -->
     <div id="tab-home">
       <section class="hero" id="hero-section" aria-label="Anime destacado">
         <img id="hero-bg" class="hero-bg" src="" alt="Fondo destacado" referrerpolicy="no-referrer" />
         <div class="hero-content">
-          <span id="hero-kicker" class="hero-kicker">Destacado del catálogo</span>
-          <h1 id="hero-title" class="hero-title">Cargando catálogo de BY_MONTA...</h1>
+          <span id="hero-kicker" class="hero-kicker">Estreno nuevo del catálogo</span>
+          <h1 id="hero-title" class="hero-title">Cargando estrenos de BY_MONTA...</h1>
           <div id="hero-meta" class="hero-meta"></div>
           <p id="hero-desc" class="hero-desc"></p>
           <div class="hero-actions">
@@ -1647,21 +1854,18 @@
 
       <!-- CLOUD ACCOUNT SYNC BANNER -->
       <div id="cloud-cta-banner" class="cloud-banner" role="region" aria-label="Cuenta en la nube">
-        <span>Inicia sesión con Google para guardar tus favoritos y el episodio por donde vas en la nube (no se pierden al cerrar o borrar Chrome).</span>
-        <button type="button" class="btn btn-sm btn-primary" onclick="handleCloudSignIn()">Conectar cuenta Google</button>
+        <span>Inicia sesión o crea tu cuenta (Google o Usuario y Contraseña) para guardar tus favoritos, el minuto exacto de cada capítulo, amigos y salas Watch2Together.</span>
+        <div class="control-group">
+          <button type="button" class="btn btn-sm btn-primary" onclick="openAuthModal('login')">Entrar / Crear cuenta</button>
+        </div>
       </div>
 
-      <!-- FAVORITES / PREFERIDOS -->
+      <!-- FAVORITES / ME GUSTA -->
       <section id="favorites-section" class="section hidden" aria-label="Mis favoritos">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Mis favoritos</h2>
-            <p id="favorites-sub" class="section-sub">Tus animes preferidos guardados</p>
-          </div>
-          <div class="control-group">
-            <button type="button" class="btn btn-sm" onclick="exportProgressBackup()">Exportar copia</button>
-            <button type="button" class="btn btn-sm" onclick="document.getElementById('import-backup-input').click()">Importar copia</button>
-            <input id="import-backup-input" type="file" accept="application/json,.json" class="hidden" onchange="importProgressBackup(event)" />
+            <h2 class="section-title">Mis favoritos (Me gusta)</h2>
+            <p id="favorites-sub" class="section-sub">Tus animes marcados con Me gusta</p>
           </div>
         </div>
         <div id="favorites-grid" class="continue-grid"></div>
@@ -1672,12 +1876,7 @@
         <div class="section-header">
           <div>
             <h2 class="section-title">Continuar viendo</h2>
-            <p id="continue-sub" class="section-sub">Retoma exactamente en el episodio donde lo dejaste</p>
-          </div>
-          <div class="control-group">
-            <button type="button" class="btn btn-sm" onclick="exportProgressBackup()">Exportar copia</button>
-            <button type="button" class="btn btn-sm" onclick="document.getElementById('import-backup-input').click()">Importar copia</button>
-            <button type="button" class="btn btn-sm" onclick="clearHistory()">Limpiar historial</button>
+            <p id="continue-sub" class="section-sub">Retoma exactamente en el capítulo y minuto donde lo dejaste</p>
           </div>
         </div>
         <div id="continue-grid" class="continue-grid"></div>
@@ -1840,8 +2039,8 @@
       <section class="section" aria-label="Watch2Together salas compartidas">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Watch2Together</h2>
-            <p class="section-sub">Crea una sala sincronizada con chat y voz o únete al enlace de un amigo</p>
+            <h2 class="section-title">Watch2Together · Mismo reproductor</h2>
+            <p class="section-sub">Crea una sala compartida donde todos ven exactamente el mismo capítulo, servidor y minuto al instante</p>
           </div>
           <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
         </div>
@@ -1854,7 +2053,7 @@
         <div class="w2g-hub-grid">
           <div class="w2g-hub-card">
             <h3>Crear una sala nueva</h3>
-            <p>Elige un anime o empieza directamente con el destacado actual. Obtendrás un enlace único para invitar a tus amigos con cronómetro, chat y micrófono en vivo.</p>
+            <p>Elige un anime o empieza con el estreno actual. Cuando pauses o adelantes 5 minutos, el reproductor de tu amigo saltará automáticamente contigo.</p>
             <div class="field-group">
               <label for="w2g-anime-select">Anime inicial (opcional)</label>
               <select id="w2g-anime-select" class="field-select"></select>
@@ -1873,6 +2072,97 @@
                 <button type="submit" class="btn btn-active">Unirse a la sala</button>
               </div>
             </form>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- APARTADO: PERFIL, BÚSQUEDA DE USUARIOS, SOLICITUDES Y CHAT ENTRE AMIGOS -->
+    <div id="tab-social" class="hidden">
+      <section class="section" aria-label="Perfil, amigos y chat">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Amigos, Perfiles y Chat</h2>
+            <p class="section-sub">Crea tu perfil, busca otros usuarios, acepta solicitudes de amistad, chatea y mira anime juntos</p>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="switchTab('home')">← Inicio</button>
+        </div>
+
+        <div id="social-guest-box" class="state-box">
+          <p style="margin-bottom:1rem;color:var(--text-primary);font-weight:600;">Inicia sesión con tu cuenta (Google o Usuario y Contraseña) para configurar tu perfil, buscar amigos y chatear en tiempo real.</p>
+          <button type="button" class="btn btn-primary" onclick="openAuthModal('login')">Entrar o crear cuenta</button>
+        </div>
+
+        <div id="social-auth-content" class="social-grid hidden">
+          <!-- COLUMNA IZQUIERDA: MI PERFIL + SOLICITUDES + BUSCAR USUARIOS -->
+          <div style="display:flex;flex-direction:column;gap:1.15rem;">
+            <div class="social-card">
+              <div class="profile-head">
+                <img id="social-my-avatar" class="profile-avatar-lg" src="" alt="Mi avatar" referrerpolicy="no-referrer" />
+                <div style="min-width:0;">
+                  <strong id="social-my-name" style="font-size:1.05rem;display:block;">Usuario</strong>
+                  <span id="social-my-username" style="font-size:0.84rem;color:var(--accent);font-weight:700;">@usuario</span>
+                </div>
+              </div>
+              <form onsubmit="saveMyProfileForm(event)" style="display:flex;flex-direction:column;gap:0.7rem;">
+                <div class="field-group">
+                  <label for="profile-username-input">Usuario (@ único)</label>
+                  <input id="profile-username-input" type="text" class="field-input" required minlength="2" maxlength="32" pattern="[a-zA-Z0-9_.\-]+" placeholder="tu_usuario" />
+                </div>
+                <div class="field-group">
+                  <label for="profile-display-input">Nombre visible</label>
+                  <input id="profile-display-input" type="text" class="field-input" required maxlength="120" placeholder="Tu nombre" />
+                </div>
+                <div class="field-group">
+                  <label for="profile-photo-input">URL de foto de perfil (opcional)</label>
+                  <input id="profile-photo-input" type="url" class="field-input" maxlength="600" placeholder="https://..." />
+                </div>
+                <div class="field-group">
+                  <label for="profile-bio-input">Bio / estado</label>
+                  <input id="profile-bio-input" type="text" class="field-input" maxlength="240" placeholder="Tu anime favorito o estado..." />
+                </div>
+                <button type="submit" class="btn btn-sm btn-active">Guardar perfil</button>
+              </form>
+            </div>
+
+            <div class="social-card">
+              <h3 style="font-size:1.02rem;">Buscar perfiles de usuarios</h3>
+              <form onsubmit="handleSearchUsers(event)" style="display:flex;gap:0.5rem;">
+                <input id="user-search-input" type="search" class="field-input" style="flex:1;" placeholder="Buscar por @usuario..." aria-label="Buscar usuario por nombre de usuario" />
+                <button type="submit" class="btn btn-sm btn-primary">Buscar</button>
+              </form>
+              <div id="user-search-results" class="social-list"></div>
+            </div>
+
+            <div class="social-card">
+              <h3 style="font-size:1.02rem;">Solicitudes de amistad</h3>
+              <div id="friend-requests-list" class="social-list"></div>
+            </div>
+          </div>
+
+          <!-- COLUMNA DERECHA: LISTA DE AMIGOS + CHAT PRIVADO -->
+          <div style="display:flex;flex-direction:column;gap:1.15rem;">
+            <div class="social-card">
+              <h3 style="font-size:1.02rem;">Mis amigos</h3>
+              <div id="friends-list" class="social-list"></div>
+            </div>
+
+            <div class="friend-chat-shell">
+              <div class="w2g-header">
+                <div style="min-width:0;">
+                  <strong id="friend-chat-title" style="font-size:0.98rem;">Selecciona un amigo para chatear</strong>
+                  <div id="friend-chat-sub" class="section-sub">Solo usuarios con solicitud de amistad aceptada pueden enviarse mensajes</div>
+                </div>
+                <button type="button" id="friend-invite-w2g-btn" class="btn btn-sm btn-active hidden" onclick="inviteCurrentFriendToWatch()">Invitar a Watch2Together</button>
+              </div>
+              <div id="friend-chat-messages" class="chat-messages">
+                <div class="chat-msg system">Acepta o envía una solicitud de amistad y elige un amigo arriba para empezar a chatear.</div>
+              </div>
+              <form class="chat-form" onsubmit="sendFriendChatMessage(event)">
+                <input id="friend-chat-input" type="text" placeholder="Escribe un mensaje privado..." aria-label="Mensaje privado" autocomplete="off" disabled />
+                <button id="friend-chat-send-btn" type="submit" class="btn btn-sm btn-primary" disabled>Enviar</button>
+              </form>
+            </div>
           </div>
         </div>
       </section>
@@ -1938,11 +2228,13 @@
           <!-- WATCH2TOGETHER SYNC BAR -->
           <div id="w2g-sync-bar" class="w2g-sync-bar hidden">
             <div class="control-group">
-              <span class="group-label">Sala sincronizada:</span>
+              <span class="group-label">Reproductor compartido:</span>
               <span id="w2g-clock" class="w2g-clock tabular">00:00</span>
               <button type="button" id="w2g-play-btn" class="btn btn-sm btn-active" onclick="toggleRoomPlayback()">Pausar</button>
+              <button type="button" class="btn btn-sm" onclick="seekRoom(-300)">-5 min</button>
               <button type="button" class="btn btn-sm" onclick="seekRoom(-10)">-10s</button>
               <button type="button" class="btn btn-sm" onclick="seekRoom(10)">+10s</button>
+              <button type="button" class="btn btn-sm btn-active" onclick="seekRoom(300)">+5 min</button>
             </div>
             <button type="button" class="btn btn-sm" onclick="createOrCopyRoom()">Copiar enlace</button>
           </div>
@@ -1960,21 +2252,21 @@
             <div class="servers-dual">
               <div class="server-col">
                 <div id="servers-container" class="control-group">
-                  <span class="group-label">Servidores ES (AnimeAV1):</span>
+                  <span class="group-label">Servidores ES (Español):</span>
                 </div>
               </div>
 
               <div class="server-col ar-col">
                 <div id="ar-servers-container" class="control-group">
-                  <span class="group-label">Servidores AR (OkAnime · Blkom):</span>
+                  <span class="group-label">Servidores AR (Árabe):</span>
                   <span class="section-sub">Listos al abrir episodio</span>
                 </div>
                 <div id="ar-manual-wrap" class="ar-manual-form hidden">
                   <input
                     id="ar-episode-url-input"
                     type="url"
-                    aria-label="URL de episodio árabe (OkAnime o AnimeBlkom)"
-                    placeholder="https://ww3.okanime.xyz/episode/... o animeblkom.net/watch/..."
+                    aria-label="URL de episodio árabe"
+                    placeholder="Pega el enlace del episodio en árabe..."
                   />
                   <button type="button" class="btn btn-sm btn-ar-active" onclick="fetchManualArabicEpisode()">Cargar AR</button>
                 </div>
@@ -1983,7 +2275,7 @@
 
             <div class="server-col hd-col" id="hd-servers-panel">
               <div id="hd-servers-container" class="control-group">
-                <span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · MonosChinos · TioAnime · Shahiid):</span>
+                <span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · HD):</span>
                 <span class="section-sub">Listos al abrir episodio</span>
               </div>
             </div>
@@ -2087,7 +2379,7 @@
               <h2 id="detail-title" class="detail-title"></h2>
               <p id="detail-alt" class="detail-alt"></p>
             </div>
-            <button type="button" id="fav-toggle-btn" class="btn btn-sm" onclick="toggleFavorite()">☆ Añadir a favoritos</button>
+            <button type="button" id="fav-toggle-btn" class="btn btn-sm" onclick="toggleFavorite()">♡ Me gusta / Favorito</button>
             <div id="detail-meta" class="detail-meta-line"></div>
             <div id="detail-genres" class="detail-genres"></div>
             <p id="detail-synopsis" class="detail-synopsis"></p>
@@ -2101,27 +2393,92 @@
     </div>
   </main>
 
+  <!-- MODAL DE CUENTA (GOOGLE O USUARIO Y CONTRASEÑA) -->
+  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onclick="if(event.target===this) closeAuthModal()">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="auth-modal-title" style="font-size:1.25rem;">Tu cuenta en BY_MONTA</h2>
+        <button type="button" class="btn btn-sm" onclick="closeAuthModal()" aria-label="Cerrar ventana">✕</button>
+      </div>
+
+      <button type="button" class="btn btn-primary" onclick="handleCloudSignIn()">Continuar con Google</button>
+
+      <div class="auth-divider">o con usuario y contraseña</div>
+
+      <div class="modal-tabs" role="tablist">
+        <button type="button" id="auth-tab-login" class="modal-tab active" onclick="setAuthModalMode('login')">Iniciar sesión</button>
+        <button type="button" id="auth-tab-register" class="modal-tab" onclick="setAuthModalMode('register')">Crear cuenta</button>
+      </div>
+
+      <div id="auth-modal-error" class="auth-error hidden"></div>
+
+      <form id="auth-login-form" onsubmit="submitEmailLogin(event)" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div class="field-group">
+          <label for="login-email-input">Correo electrónico</label>
+          <input id="login-email-input" type="email" class="field-input" required placeholder="tu@correo.com" autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="login-pass-input">Contraseña</label>
+          <input id="login-pass-input" type="password" class="field-input" required minlength="6" placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <button type="submit" id="login-submit-btn" class="btn btn-active">Iniciar sesión</button>
+      </form>
+
+      <form id="auth-register-form" class="hidden" onsubmit="submitEmailRegister(event)" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div class="field-group">
+          <label for="reg-username-input">Nombre de usuario (@)</label>
+          <input id="reg-username-input" type="text" class="field-input" required minlength="2" maxlength="32" pattern="[a-zA-Z0-9_.\-]+" placeholder="ej. oussama_anime" autocomplete="username" />
+        </div>
+        <div class="field-group">
+          <label for="reg-email-input">Correo electrónico</label>
+          <input id="reg-email-input" type="email" class="field-input" required placeholder="tu@correo.com" autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="reg-pass-input">Contraseña (mínimo 6 caracteres)</label>
+          <input id="reg-pass-input" type="password" class="field-input" required minlength="6" placeholder="Crea una contraseña segura" autocomplete="new-password" />
+        </div>
+        <button type="submit" id="register-submit-btn" class="btn btn-active">Crear cuenta nueva</button>
+      </form>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script>
     /* =========================================================================
        1. CONFIGURACIÓN CENTRALIZADA DE API Y PROXY
        ========================================================================= */
+    let NET = window.__BYMONTA_NET__ || {
+      apiUrl: '',
+      proxyUrl: '',
+      catSite: '',
+      ar1: '',
+      ar2: '',
+      hd1: '',
+      hd2: '',
+      hd3: '',
+      meta: '',
+      arm: '',
+      subs: '',
+      re: {},
+      sanitizeHttpUrl: (u, allowBlob) => {
+        if (typeof u !== 'string') return '';
+        const t = u.trim();
+        if (allowBlob && t.startsWith('blob:')) return t;
+        return /^https?:\/\//i.test(t) ? t : '';
+      },
+      isProxyableHost: () => false
+    };
+
     const CONFIG = {
-      // Base URL principal activa de AnimeAV1 API
-      apiUrl: 'https://animeav1.ahmedrangel.com',
-      // URL de respaldo opcional si se configura otra instancia
+      apiUrl: NET.apiUrl,
       fallbackApiUrl: '',
-      // Proxy Cloudflare Workers con caché edge (acelera GETs y actúa como fallback CORS/ISP)
-      proxyUrl: 'https://kuro-proxy.ossoss123w.workers.dev',
-      // Proveedores árabes reales sin bloqueo Cloudflare (vía kuro-proxy)
-      okanimeBase: 'https://ww3.okanime.xyz',
-      blkomBase: 'https://animeblkom.net',
-      // Proveedores extra de máxima calidad (1080p directo + MonosChinos2 HD + TioAnime ES + Shahiid BDrip 1080p)
-      monosBase: 'https://monoschinos2.com',
-      tioanimeBase: 'https://tioanime.com',
-      shahiidBase: 'https://shahiid-anime.net',
-      // API Key opcional: si se configura en el futuro se enviará en headers; si está vacía no bloquea nada
+      proxyUrl: NET.proxyUrl,
+      okanimeBase: NET.ar1,
+      blkomBase: NET.ar2,
+      monosBase: NET.hd1,
+      tioanimeBase: NET.hd2,
+      shahiidBase: NET.hd3,
       apiKey: '',
       storageKey: 'bymonta_av1_history_v1',
       favoritesKey: 'bymonta_av1_favorites_v1',
@@ -2129,6 +2486,7 @@
         latest: 'bymonta_cache_latest_v1',
         popular: 'bymonta_cache_popular_v1',
         latestReleases: 'bymonta_cache_latest_rel_v1',
+        spotlight: 'bymonta_cache_spotlight_v1',
         schedule: 'bymonta_cache_schedule_v1',
         animeMap: 'bymonta_cache_anime_v1',
         arMap: 'bymonta_cache_ar_v3',
@@ -2141,6 +2499,22 @@
       arTimeoutMs: 7000,
       timeoutMs: 3800
     };
+
+    function hydrateProviderNet() {
+      if (!window.__BYMONTA_NET__) return false;
+      NET = window.__BYMONTA_NET__;
+      CONFIG.apiUrl = NET.apiUrl || '';
+      CONFIG.proxyUrl = NET.proxyUrl || '';
+      CONFIG.okanimeBase = NET.ar1 || '';
+      CONFIG.blkomBase = NET.ar2 || '';
+      CONFIG.monosBase = NET.hd1 || '';
+      CONFIG.tioanimeBase = NET.hd2 || '';
+      CONFIG.shahiidBase = NET.hd3 || '';
+      if (!state.resolvedBaseUrl && CONFIG.apiUrl) {
+        state.resolvedBaseUrl = CONFIG.apiUrl;
+      }
+      return true;
+    }
 
     const FILTER_CATALOG = {
       types: [
@@ -2247,7 +2621,17 @@
       micEnabled: false,
       roomSeconds: 0,
       roomPlaying: true,
-      clockInterval: null
+      clockInterval: null,
+      isApplyingRemoteSync: false,
+      w2gUnsub: null,
+      pendingRemoteRoom: null,
+      pendingResumeSeconds: 0,
+      lastProgressSyncTs: 0,
+      videoListenersBound: false,
+      socialSearchResults: [],
+      activeChatFriend: null,
+      chatUnsub: null,
+      currentChatMessages: []
     };
 
     /* =========================================================================
@@ -2342,7 +2726,9 @@
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CONFIG.timeoutMs);
       try {
-        return await fetch(url, { ...options, signal: controller.signal });
+        const cleanOpts = { ...options };
+        delete cleanOpts.fresh;
+        return await fetch(url, { ...cleanOpts, signal: controller.signal });
       } finally {
         clearTimeout(timer);
       }
@@ -2369,6 +2755,21 @@
     async function tryFetchJson(targetUrl, options = {}) {
       const method = (options.method || 'GET').toUpperCase();
       const canUseProxy = Boolean(CONFIG.proxyUrl);
+      const wantFresh = Boolean(options.fresh);
+      const reqOpts = wantFresh ? { ...options, cache: 'no-store' } : options;
+
+      // Si se solicita fresh (detalle de anime o estrenos en vivo), consultamos directo sin caché HTTP ni edge caché vieja del proxy
+      if (method === 'GET' && wantFresh) {
+        try {
+          return await fetchJsonOnce(targetUrl, reqOpts);
+        } catch (directErr) {
+          if (directErr?.isApiJsonError && directErr.status === 404) throw directErr;
+          if (canUseProxy) {
+            return await fetchJsonOnce(buildProxyUrl(targetUrl), reqOpts);
+          }
+          throw directErr;
+        }
+      }
 
       // En GET usamos carrera escalonada (120ms hedge): si la caché edge del proxy responde en <120ms gana al instante; si no, directo compite en paralelo
       if (method === 'GET' && canUseProxy) {
@@ -2487,10 +2888,13 @@
         baseUrls.push(CONFIG.apiUrl.replace(/\/+$/, ''));
       }
 
+      const isVolatileEndpoint = endpoint === '/api/list/latest-episodes' || endpoint.startsWith('/api/anime/');
       const fetchOptions = {
         method: options.method || 'GET',
         headers: buildApiHeaders(options.headers || {}),
-        body: options.body
+        body: options.body,
+        fresh: options.fresh !== undefined ? Boolean(options.fresh) : isVolatileEndpoint,
+        cache: options.cache || (isVolatileEndpoint ? 'no-store' : undefined)
       };
 
       let lastErr = null;
@@ -2524,7 +2928,7 @@
       statuses.forEach(s => catalogParams.append('status', s));
       catalogParams.set('order', order || 'default');
       catalogParams.set('page', String(page || 1));
-      const targetUrl = `https://animeav1.com/catalogo?${catalogParams.toString()}`;
+      const targetUrl = `${NET.catSite}/catalogo?${catalogParams.toString()}`;
       return `/api/search/by-url?url=${encodeURIComponent(targetUrl)}`;
     }
 
@@ -2563,7 +2967,7 @@
        3. RENDERIZADO DE TARJETAS Y ESTADOS
        ========================================================================= */
     function isProxyableImageHost(url) {
-      return typeof url === 'string' && /^https:\/\/([^/]+\.)?(animeav1\.com|okanime\.xyz|animeblkom\.net)\//i.test(url);
+      return typeof url === 'string' && NET.isProxyableHost(url);
     }
 
     function applyResilientImage(img, originalUrl, altText, onAllFailed) {
@@ -2610,7 +3014,7 @@
 
       img.src = useProxyNow ? buildProxyUrl(originalUrl) : originalUrl;
 
-      // Si un CDN de animeav1 está bloqueado/lento por ISP, cambiar al proxy en 2.0s
+      // Si el CDN principal está bloqueado/lento por ISP, cambiar al proxy en 2.0s
       if (!useProxyNow && canProxyImg) {
         slowTimer = setTimeout(() => {
           if (!img.complete || img.naturalWidth === 0) {
@@ -2851,6 +3255,8 @@
     }
 
     async function prefetchSpotlightArtwork(spotlights) {
+      hydrateProviderNet();
+      if (!NET.meta) return;
       const missing = (spotlights || [])
         .map((item, idx) => ({ idx, title: (item?.title || '').trim() }))
         .filter(x => x.title && !readArtCache(x.title));
@@ -2860,7 +3266,7 @@
         .map((m, i) => `m${i}: Page(perPage: 1) { media(search: ${JSON.stringify(m.title)}, type: ANIME) { bannerImage coverImage { extraLarge large } } }`)
         .join('\n');
       try {
-        const res = await fetchWithTimeout('https://graphql.anilist.co', {
+        const res = await fetchWithTimeout(NET.meta, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ query: `query {\n${queryFields}\n}` })
@@ -2887,6 +3293,8 @@
     }
 
     async function fetchHdArtwork(title, malId) {
+      hydrateProviderNet();
+      if (!NET.meta) return null;
       const cacheKey = malId ? `mal:${malId}` : (title || '').trim();
       const cached = readArtCache(cacheKey) || (title ? readArtCache(title) : null);
       if (cached) return cached;
@@ -2897,7 +3305,7 @@
           ? `query($id: Int) { Page(perPage: 1) { media(idMal: $id, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`
           : `query($s: String) { Page(perPage: 1) { media(search: $s, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`;
         const variables = malId ? { id: Number(malId) } : { s: title };
-        const res = await fetchWithTimeout('https://graphql.anilist.co', {
+        const res = await fetchWithTimeout(NET.meta, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ query, variables })
@@ -2929,6 +3337,40 @@
       renderLatestGrid(next.slice(0, 12), 'home-latest-grid');
     }
 
+    function applySpotlightData(mediaList, skipIfIdentical = false) {
+      const list = Array.isArray(mediaList) ? mediaList.slice(0, 6) : [];
+      if (!list.length) return;
+      if (skipIfIdentical && state.spotlights.length && getListSignature(state.spotlights, false) === getListSignature(list, false)) {
+        return;
+      }
+      state.spotlights = list;
+      state.heroIndex = 0;
+      renderHero();
+      startHeroRotation();
+      prefetchSpotlightArtwork(state.spotlights);
+      populateW2gAnimeSelect();
+    }
+
+    async function loadNewReleasesSpotlight(opts = {}) {
+      const silent = Boolean(opts.silent && state.spotlights.length);
+      try {
+        const prefetched = !opts.force ? await window.__BYMONTA_PREFETCH__?.latestReleases : null;
+        if (window.__BYMONTA_PREFETCH__) window.__BYMONTA_PREFETCH__.latestReleases = null;
+        const res = prefetched && prefetched.success
+          ? prefetched
+          : await fetchCatalogByFilters('latest_released', 1, [], [], []);
+        const media = Array.isArray(res?.data?.media) ? res.data.media : [];
+        if (media.length) {
+          writeSwr(CONFIG.cacheKeys.spotlight, media.slice(0, 8));
+          applySpotlightData(media, silent);
+        }
+      } catch {
+        if (!state.spotlights.length && state.catalogMedia.length) {
+          applySpotlightData(state.catalogMedia, true);
+        }
+      }
+    }
+
     function applyPopularCatalogData(data, skipIfIdentical = false) {
       const media = Array.isArray(data?.media) ? data.media : [];
       const same = skipIfIdentical && state.catalogMedia.length && getListSignature(state.catalogMedia, false) === getListSignature(media, false);
@@ -2938,10 +3380,9 @@
       state.catalogHasNext = Boolean(data?.hasNextPage);
       if (same) return;
 
-      state.spotlights = media.slice(0, 6);
-      renderHero();
-      startHeroRotation();
-      prefetchSpotlightArtwork(state.spotlights);
+      if (!state.spotlights.length && media.length) {
+        applySpotlightData(media, true);
+      }
       populateW2gAnimeSelect();
       renderCatalogGrid('home-popular-grid', state.catalogMedia.slice(0, 10));
       renderCatalogGrid('catalog-grid', state.catalogMedia);
@@ -2953,23 +3394,23 @@
       if (state.langMode === 'AR') {
         if (latestBanner) {
           latestBanner.classList.remove('hidden');
-          latestBanner.innerHTML = '<span>Consultando últimos estrenos en Árabe (OkAnime)...</span>';
+          latestBanner.innerHTML = '<span>Consultando últimos estrenos en Árabe...</span>';
         }
         try {
           const arItems = await fetchArabicLatestMulti(Boolean(opts.force));
           if (arItems.length > 0) {
             if (latestBanner) {
-              latestBanner.innerHTML = `<span>Mostrando ${arItems.length} últimos episodios en Árabe desde OkAnime.</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Cambiar a ES (AnimeAV1)</button>`;
+              latestBanner.innerHTML = `<span>Mostrando ${arItems.length} últimos episodios en Árabe.</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Cambiar a ES</button>`;
             }
             renderArabicCards('latest-grid', arItems);
             return;
           }
           if (latestBanner) {
-            latestBanner.innerHTML = '<span>No se obtuvieron estrenos en AR ahora mismo. Mostrando últimos en Español (AnimeAV1) como respaldo.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+            latestBanner.innerHTML = '<span>No se obtuvieron estrenos en AR ahora mismo. Mostrando últimos en Español como respaldo.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
           }
         } catch {
           if (latestBanner) {
-            latestBanner.innerHTML = '<span>Sin respuesta rápida de OkAnime. Mostrando últimos en Español (AnimeAV1) sin bloquear la página.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
+            latestBanner.innerHTML = '<span>Sin respuesta rápida en AR. Mostrando últimos en Español sin bloquear la página.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Fijar ES</button>';
           }
         }
       } else if (latestBanner) {
@@ -2985,10 +3426,11 @@
       try {
         const prefetched = !opts.force ? await window.__BYMONTA_PREFETCH__?.latest : null;
         if (window.__BYMONTA_PREFETCH__) window.__BYMONTA_PREFETCH__.latest = null;
-        const res = prefetched && prefetched.success ? prefetched : await apiRequest('/api/list/latest-episodes');
+        const res = prefetched && prefetched.success ? prefetched : await apiRequest('/api/list/latest-episodes', { fresh: true });
         const list = Array.isArray(res.data) ? res.data : [];
         writeSwr(CONFIG.cacheKeys.latest, list);
         applyLatestEpisodesData(list, silent);
+        syncCurrentAnimeFromLatestEpisodes(list);
       } catch (err) {
         if (!silent) {
           const errHtml = `<div class="state-box" style="grid-column:1/-1;">No se pudieron cargar los últimos episodios (${escapeHtml(err.message)}).</div>`;
@@ -3318,7 +3760,7 @@
       `;
       try {
         const responses = await Promise.all([1, 2, 3, 4].map(page =>
-          fetchWithTimeout('https://graphql.anilist.co', {
+          fetchWithTimeout(NET.meta, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({ query, variables: { start, end, page } })
@@ -3351,7 +3793,7 @@
       } catch (err) {
         if (!silent) {
           document.getElementById('hero-title').textContent = 'BY_MONTA — Catálogo en Español';
-          document.getElementById('hero-desc').textContent = 'Explora episodios y series desde AnimeAV1 API.';
+          document.getElementById('hero-desc').textContent = 'Explora episodios y series recientes en español.';
           const errHtml = `<div class="state-box" style="grid-column:1/-1;">Error cargando el catálogo (${escapeHtml(err.message)}).</div>`;
           document.getElementById('catalog-grid').innerHTML = errHtml;
           const homePop = document.getElementById('home-popular-grid');
@@ -3371,7 +3813,7 @@
       bg.fetchPriority = 'high';
       bg.classList.remove('loaded');
       bg.classList.toggle('has-banner', Boolean(art?.banner));
-      applyResilientImage(bg, bgSrc, item.title || 'Destacado', () => {
+      applyResilientImage(bg, bgSrc, item.title || 'Estreno nuevo', () => {
         bg.classList.remove('loaded');
       });
       const prevOnload = bg.onload;
@@ -3393,7 +3835,7 @@
         });
       }
 
-      document.getElementById('hero-kicker').textContent = `Destacado #${state.heroIndex + 1} · Popular en español`;
+      document.getElementById('hero-kicker').textContent = `Estreno nuevo #${state.heroIndex + 1} · Reciente en español`;
       document.getElementById('hero-title').textContent = item.title || '';
       document.getElementById('hero-meta').textContent = `${item.type || 'TV Anime'} · Subtitulado al español`;
       document.getElementById('hero-desc').textContent = item.synopsis || '';
@@ -3470,12 +3912,15 @@
         .trim();
     }
 
-    async function fetchProxiedText(targetUrl, timeoutMs = CONFIG.arTimeoutMs) {
+    async function fetchProxiedText(targetUrl, timeoutMs = CONFIG.arTimeoutMs, fresh = false) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const url = CONFIG.proxyUrl ? buildProxyUrl(targetUrl) : targetUrl;
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(url, {
+          signal: controller.signal,
+          cache: fresh ? 'no-store' : 'default'
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return await res.text();
       } finally {
@@ -3489,7 +3934,7 @@
       const blocks = String(html || '').split(/data-track-card="anime"/i).slice(1);
       for (const blk of blocks) {
         const chunk = blk.slice(0, 2400);
-        const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/anime\/[^"#?]+)"/i);
+        const urlM = chunk.match(NET.re.ar1AnimeHref);
         if (!urlM) continue;
         const url = urlM[1];
         if (seen.has(url)) continue;
@@ -3498,7 +3943,7 @@
         const imgM = chunk.match(/<img[^>]+src="([^"]+)"/i);
         const titleM = chunk.match(/<h[34][^>]*>\s*(?:<a[^>]*>)?([^<]+)(?:<\/a>)?\s*<\/h[34]>/i);
         const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
-        out.push({ provider: 'OkAnime', slug, title, url, cover: imgM?.[1] || '' });
+        out.push({ provider: 'AR-1', slug, title, url, cover: imgM?.[1] || '' });
       }
       return out;
     }
@@ -3509,18 +3954,18 @@
       const blocks = String(html || '').split(/class="content-inner"/i).slice(1);
       for (const blk of blocks) {
         const chunk = blk.slice(0, 2200);
-        const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\/[^"#?]+)"/i);
+        const urlM = chunk.match(NET.re.ar2Href);
         if (!urlM) continue;
         const url = urlM[1];
         if (seen.has(url)) continue;
         seen.add(url);
-        const slug = url.replace(/^https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\//i, '');
+        const slug = url.replace(NET.re.ar2SlugStrip, '');
         const imgM = chunk.match(/data-original="([^"]+)"/i) || chunk.match(/<img[^>]+src="([^"]+)"/i);
         let cover = imgM?.[1] || '';
         if (cover.startsWith('/')) cover = `${CONFIG.blkomBase}${cover}`;
         const titleM = chunk.match(/class="name"[\s\S]{0,160}<a[^>]*>([^<]+)<\/a>/i);
         const title = decodeBasicEntities(titleM?.[1] || slug.replace(/-/g, ' '));
-        out.push({ provider: 'AnimeBlkom', slug, title, url, cover });
+        out.push({ provider: 'AR-2', slug, title, url, cover });
       }
       return out;
     }
@@ -3537,7 +3982,7 @@
           if (!slug || seen.has(slug)) continue;
           seen.add(slug);
           out.push({
-            provider: 'OkAnime',
+            provider: 'AR-1',
             slug,
             title: name,
             url: `${CONFIG.okanimeBase}/anime/${slug}`,
@@ -3551,7 +3996,7 @@
     }
 
     function parseShahiidSeasonUrls(html) {
-      const links = [...String(html || '').matchAll(/href="(https:\/\/shahiid-anime\.net\/seasons\/[^"#?]+)"/gi)]
+      const links = [...String(html || '').matchAll(NET.re.hd3SeasonAll)]
         .map(m => m[1])
         .filter(u => !/\/seasons\/(?:page\/\d+\/|feed\/)?$/i.test(u));
       return [...new Set(links)];
@@ -3578,9 +4023,10 @@
         try {
           let decoded = atob(m[1].trim()).trim();
           if (decoded.startsWith('http://ok.ru/')) decoded = decoded.replace(/^http:\/\//i, 'https://');
-          if (!/^https?:\/\//i.test(decoded) || seen.has(decoded)) continue;
-          seen.add(decoded);
-          rawList.push({ name: decodeBasicEntities(m[2]) || `Servidor #${rawList.length + 1}`, url: decoded });
+          const safeDecoded = NET.sanitizeHttpUrl(decoded, false);
+          if (!safeDecoded || seen.has(safeDecoded)) continue;
+          seen.add(safeDecoded);
+          rawList.push({ name: decodeBasicEntities(m[2]) || `Servidor #${rawList.length + 1}`, url: safeDecoded });
         } catch {}
       }
       rawList.sort((a, b) => priority(b.name) - priority(a.name));
@@ -3588,7 +4034,7 @@
         const direct = isDirectVideoUrl(row.url);
         out.push({
           id: `mc-${out.length}`,
-          label: `MonosChinos · ${row.name.toUpperCase()} (ES HD)`,
+          label: `HD-1 · ${row.name.toUpperCase()} (ES HD)`,
           url: row.url,
           mode: direct ? 'video' : 'iframe',
           isDirect: direct,
@@ -3604,7 +4050,7 @@
       const blocks = String(html || '').split(/class="anime-card episode-card"/i).slice(1);
       for (const blk of blocks) {
         const chunk = blk.slice(0, 1600);
-        const urlM = chunk.match(/href="(https:\/\/ww3\.okanime\.xyz\/episode\/[^"#?]+)"/i);
+        const urlM = chunk.match(NET.re.ar1EpHref);
         if (!urlM) continue;
         const url = urlM[1];
         if (seen.has(url)) continue;
@@ -3615,7 +4061,7 @@
         const title = rawAlt.replace(/\s*الحلقة\s*\d+.*$/i, '').trim() || url.split('/episode/')[1] || 'Anime AR';
         const slug = (url.split('/episode/')[1] || '').replace(/-episode-\d+.*$/i, '');
         out.push({
-          provider: 'OkAnime',
+          provider: 'AR-1',
           slug,
           title,
           episode: Number(epM?.[1] || 1),
@@ -3633,18 +4079,18 @@
       let m;
       while ((m = re.exec(String(html || ''))) !== null) {
         const attrs = m[1];
-        const url = decodeBasicEntities(m[2].replace(/^['"]|['"]$/g, ''));
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        const url = NET.sanitizeHttpUrl(decodeBasicEntities(m[2].replace(/^['"]|['"]$/g, '')), false);
+        if (!url || seen.has(url)) continue;
         seen.add(url);
         const serverName = (attrs.match(/data-server="([^"]+)"/i) || [])[1] || '';
         const quality = (attrs.match(/data-umami-event-quality="([^"]+)"/i) || [])[1] || '';
         const rawText = m[3].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-        const labelBase = rawText || serverName || `OkAnime #${out.length + 1}`;
+        const labelBase = rawText || serverName || `AR #${out.length + 1}`;
         const qSuffix = quality && !labelBase.includes(quality) ? ` ${quality}` : '';
         const direct = isDirectVideoUrl(url);
         out.push({
           id: `ok-${out.length}`,
-          label: `OkAnime · ${labelBase}${qSuffix} (AR)`,
+          label: `AR · ${labelBase}${qSuffix}`,
           url,
           mode: direct ? 'video' : 'iframe',
           isDirect: direct,
@@ -3660,14 +4106,14 @@
       const re = /<span class="server[^"]*">\s*<a[^>]*data-src="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
       let m;
       while ((m = re.exec(String(html || ''))) !== null) {
-        const url = decodeBasicEntities(m[1]);
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        const url = NET.sanitizeHttpUrl(decodeBasicEntities(m[1]), false);
+        if (!url || seen.has(url)) continue;
         seen.add(url);
-        const name = m[2].replace(/<[^>]+>/g, '').trim() || `Blkom #${out.length + 1}`;
+        const name = m[2].replace(/<[^>]+>/g, '').trim() || `AR2 #${out.length + 1}`;
         const direct = isDirectVideoUrl(url);
         out.push({
           id: `blkom-${out.length}`,
-          label: `Blkom · ${name} (AR)`,
+          label: `AR2 · ${name}`,
           url,
           mode: direct ? 'video' : 'iframe',
           isDirect: direct,
@@ -3683,15 +4129,15 @@
       const re = /<source[^>]+src="([^"]+\.mp4[^"]*)"[^>]*>/gi;
       let m;
       while ((m = re.exec(String(html || ''))) !== null) {
-        const url = decodeBasicEntities(m[1]);
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        const url = NET.sanitizeHttpUrl(decodeBasicEntities(m[1]), false);
+        if (!url || seen.has(url)) continue;
         const resMatch = m[0].match(/label="(\d+p)"/i) || url.match(/\/(1080p|720p|480p|360p)\.mp4/i);
         const q = (resMatch?.[1] || '').toLowerCase();
         if (q === '360p' || q === '480p') continue;
         seen.add(url);
         out.push({
           id: `bkmp4-${out.length}`,
-          label: `Blkom Directo ${q ? q.toUpperCase() : 'HD'} (AR · HTML5)`,
+          label: `Directo ${q ? q.toUpperCase() : 'HD'} (AR · HTML5)`,
           url,
           mode: 'video',
           isDirect: true,
@@ -3759,14 +4205,14 @@
         const seen = new Set();
         for (const row of rows) {
           const name = String(row?.[0] || '').trim();
-          const rawUrl = decodeBasicEntities(String(row?.[1] || '').trim());
-          if (!name || !rawUrl || !/^https?:\/\//i.test(rawUrl) || seen.has(rawUrl)) continue;
-          if (/hqq\.tv/i.test(rawUrl)) continue;
+          const rawUrl = NET.sanitizeHttpUrl(decodeBasicEntities(String(row?.[1] || '').trim()), false);
+          if (!name || !rawUrl || seen.has(rawUrl)) continue;
+          if (NET.re.skipEmbed && NET.re.skipEmbed.test(rawUrl)) continue;
           seen.add(rawUrl);
           const direct = isDirectVideoUrl(rawUrl);
           out.push({
             id: `tio-${out.length}`,
-            label: `TioAnime · ${name} (ES HD)`,
+            label: `HD-2 · ${name} (ES HD)`,
             url: rawUrl,
             mode: direct ? 'video' : 'iframe',
             isDirect: direct,
@@ -3782,8 +4228,9 @@
     function parseShahiidSearch(html) {
       const out = [];
       const seen = new Set();
-      const re = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"[^>]*title="([^"]*)"/gi;
       let m;
+      const re = NET.re.hd3SearchTitled;
+      re.lastIndex = 0;
       while ((m = re.exec(String(html || ''))) !== null) {
         const url = m[1];
         const slug = decodeURIComponent(m[2]);
@@ -3792,7 +4239,8 @@
         out.push({ slug, title: decodeBasicEntities(m[3] || slug.replace(/-/g, ' ')), url });
       }
       if (!out.length) {
-        const fallbackRe = /href="(https:\/\/shahiid-anime\.net\/(?:seasons|series)\/([^"\/?#]+)\/?)"/gi;
+        const fallbackRe = NET.re.hd3SearchFallback;
+        fallbackRe.lastIndex = 0;
         while ((m = fallbackRe.exec(String(html || ''))) !== null) {
           const url = m[1];
           const slug = decodeURIComponent(m[2]);
@@ -3805,7 +4253,7 @@
     }
 
     function parseShahiidEpisodeUrl(html, epNum) {
-      const links = [...String(html || '').matchAll(/href="(https:\/\/shahiid-anime\.net\/episodes\/[^"]+)"/gi)].map(m => m[1]);
+      const links = [...String(html || '').matchAll(NET.re.hd3EpAll)].map(m => m[1]);
       const unique = [...new Set(links)];
       if (!unique.length) return '';
       const padded = String(epNum).padStart(2, '0');
@@ -3825,13 +4273,13 @@
       const iframeRe = /<iframe[^>]+src="(https?:\/\/[^"]+)"/gi;
       let m;
       while ((m = iframeRe.exec(String(html || ''))) !== null) {
-        const url = decodeBasicEntities(m[1]);
+        const url = NET.sanitizeHttpUrl(decodeBasicEntities(m[1]), false);
         if (!url || seen.has(url) || /google|facebook|twitter|ads/i.test(url)) continue;
         seen.add(url);
-        const isMegamax = /share4max|megamax/i.test(url);
+        const isMegamax = NET.re.mmaxCheck && NET.re.mmaxCheck.test(url);
         out.push({
           id: `shahiid-${out.length}`,
-          label: isMegamax ? 'Shahiid · Megamax 1080p BDrip (AR)' : `Shahiid · FHD #${out.length + 1} (AR)`,
+          label: isMegamax ? 'AR HD · 1080p BDrip' : `AR HD · FHD #${out.length + 1}`,
           url,
           mode: 'iframe',
           isDirect: false,
@@ -3869,7 +4317,7 @@
       const okItems = parseOkAnimeSearchJson(okJsonRes);
       const blkomItems = parseBlkomSearch(blkomHtml);
       const shahiidItems = parseShahiidSearch(shahiidHtml).map(s => ({
-        provider: 'Shahiid',
+        provider: 'AR-3',
         slug: s.slug,
         title: s.title,
         url: s.url,
@@ -3901,7 +4349,7 @@
       const input = document.getElementById('search-input');
       if (input) {
         input.placeholder = next === 'AR'
-          ? 'Buscar anime en árabe (OkAnime · Blkom)...'
+          ? 'Buscar anime en árabe...'
           : 'Buscar anime en español...';
       }
 
@@ -3939,14 +4387,14 @@
 
         const scrim = document.createElement('div');
         scrim.className = 'card-scrim';
-        scrim.innerHTML = `<span>${item.episode ? `Ep. ${escapeHtml(item.episode)}` : escapeHtml(item.provider || 'AR')}</span><span>AR</span>`;
+        scrim.innerHTML = `<span>${item.episode ? `Ep. ${escapeHtml(item.episode)}` : 'AR'}</span><span>AR</span>`;
         media.appendChild(scrim);
 
         const body = document.createElement('div');
         body.className = 'card-body';
         body.innerHTML = `
           <div class="card-title">${escapeHtml(title)}</div>
-          <div class="card-meta">Árabe · ${escapeHtml(item.provider || 'OkAnime')}</div>
+          <div class="card-meta">Árabe · Servidor AR</div>
         `;
 
         btn.appendChild(media);
@@ -3963,7 +4411,7 @@
         slug,
         title: item.title,
         cover: item.cover || '',
-        synopsis: `Reproducción directa en árabe desde ${item.provider || 'OkAnime'}.`,
+        synopsis: 'Reproducción directa en árabe.',
         type: 'Anime (AR)',
         episodes: Array.from({ length: Math.max(epNum, 12) }, (_, i) => ({ number: i + 1 }))
       };
@@ -4051,10 +4499,10 @@
 
       if (state.langMode === 'AR') {
         titleEl.textContent = `Resultados AR para "${state.searchQuery}"`;
-        subEl.textContent = 'Buscando en OkAnime y AnimeBlkom...';
+        subEl.textContent = 'Buscando en servidores AR...';
         if (arBanner) {
           arBanner.classList.remove('hidden');
-          arBanner.innerHTML = '<span>Consultando OkAnime y AnimeBlkom...</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Cambiar a ES (AnimeAV1)</button>';
+          arBanner.innerHTML = '<span>Consultando fuentes en Árabe...</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Cambiar a ES</button>';
         }
         renderSkeletons('search-grid', 6);
         document.getElementById('search-pagination').classList.add('hidden');
@@ -4062,19 +4510,19 @@
         try {
           const items = await searchArabicMulti(state.searchQuery);
           if (items.length > 0) {
-            subEl.textContent = `${items.length} resultados en Árabe (OkAnime · AnimeBlkom)`;
+            subEl.textContent = `${items.length} resultados en Árabe`;
             if (arBanner) {
-              arBanner.innerHTML = `<span>Fuente activa: OkAnime y AnimeBlkom (${items.length} resultados).</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Buscar en ES (AnimeAV1)</button>`;
+              arBanner.innerHTML = `<span>Fuente activa AR (${items.length} resultados).</span><button type="button" class="btn btn-sm" onclick="setProviderMode('ES')">Buscar en ES</button>`;
             }
             renderArabicCards('search-grid', items);
             return;
           }
           if (arBanner) {
-            arBanner.innerHTML = '<span>No hubo coincidencia en AR para ese título. Mostrando resultados en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+            arBanner.innerHTML = '<span>No hubo coincidencia en AR para ese título. Mostrando resultados en Español.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
           }
         } catch {
           if (arBanner) {
-            arBanner.innerHTML = '<span>Error de red consultando servidores AR. Mostrando resultados en Español (AnimeAV1).</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
+            arBanner.innerHTML = '<span>Error de red consultando fuentes AR. Mostrando resultados en Español.</span><button type="button" class="btn btn-sm" onclick="setProviderMode(\'ES\')">Volver a modo ES</button>';
           }
         }
       } else if (arBanner) {
@@ -4197,16 +4645,6 @@
       }
     }
 
-    function playRandom() {
-      const pool = [
-        ...state.catalogMedia.map(x => ({ slug: extractAnimeSlug(x), ep: null })),
-        ...state.latestEpisodes.map(x => ({ slug: extractAnimeSlug(x), ep: x.number || 1 }))
-      ].filter(x => x.slug);
-      if (!pool.length) return;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      openAnimeBySlug(pick.slug, pick.ep);
-    }
-
     /* =========================================================================
        5. DETALLE DE ANIME POR SLUG (GET /api/anime/{slug}) Y EPISODIOS
        ========================================================================= */
@@ -4223,9 +4661,9 @@
       iframe.classList.remove('hidden');
       document.getElementById('iframe-notice').classList.add('hidden');
       document.getElementById('downloads-row').classList.add('hidden');
-      document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
-      document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (OkAnime · Blkom):</span><span class="section-sub">Cargando...</span>';
-      document.getElementById('hd-servers-container').innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · MonosChinos · TioAnime · Shahiid):</span><span class="section-sub">Buscando streams 1080p / HD...</span>';
+      document.getElementById('servers-container').innerHTML = '<span class="group-label">Servidores ES (Español):</span>';
+      document.getElementById('ar-servers-container').innerHTML = '<span class="group-label">Servidores AR (Árabe):</span><span class="section-sub">Cargando...</span>';
+      document.getElementById('hd-servers-container').innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · HD):</span><span class="section-sub">Buscando streams 1080p / HD...</span>';
       document.getElementById('ar-manual-wrap')?.classList.add('hidden');
       document.getElementById('episodes-grid').innerHTML = '';
       document.getElementById('ep-total-label').textContent = 'Episodios';
@@ -4255,7 +4693,7 @@
     }
 
     function hideAllMainTabs() {
-      ['tab-home', 'tab-latest', 'tab-schedule', 'tab-explore', 'tab-search', 'tab-w2g', 'watch-view'].forEach(id => {
+      ['tab-home', 'tab-latest', 'tab-schedule', 'tab-explore', 'tab-search', 'tab-w2g', 'tab-social', 'watch-view'].forEach(id => {
         document.getElementById(id)?.classList.add('hidden');
       });
     }
@@ -4271,10 +4709,21 @@
       state.currentAnime = null;
       state.sources = [];
       state.arSources = [];
+      state.hdSources = [];
       state.activeServerGroup = 'ES';
       state.activeSourceIdx = 0;
       state.activeArSourceIdx = -1;
+      state.activeHdSourceIdx = -1;
       state.arEpisodeStatus = '';
+      state.hdEpisodeStatus = '';
+
+      const savedHist = getHistoryList().find(x => x.slug === slug);
+      const explicitResume = Number(previewMeta?.resumeSeconds) || 0;
+      state.pendingResumeSeconds = explicitResume > 0
+        ? explicitResume
+        : (savedHist && (!requestedEpisode || Number(requestedEpisode) === Number(savedHist.episode)))
+          ? (Number(savedHist.positionSeconds) || 0)
+          : 0;
 
       hideAllMainTabs();
       document.getElementById('watch-view').classList.remove('hidden');
@@ -4303,20 +4752,25 @@
         renderEpisodesList();
         loadEpisode(initialEp, skipBroadcast, loadId);
 
-        // Revalidar detalles en segundo plano por si salió un capítulo nuevo
-        apiRequest(`/api/anime/${encodeURIComponent(slug)}`).then((res) => {
+        // Revalidar detalles en vivo (sin caché HTTP/edge) y sincronizar episodios nuevos desde OkAnime/Blkom
+        apiRequest(`/api/anime/${encodeURIComponent(slug)}`, { fresh: true }).then((res) => {
           if (loadId !== state.activeLoadId || !res?.data) return;
-          writeAnimeCache(slug, res.data);
-          state.currentAnime = res.data;
-          renderAnimeDetailSidebar(res.data, loadId);
+          const mergedEps = mergeAnimeEpisodeLists(res.data.episodes, (state.currentAnime?.episodes || []).map(e => e.number));
+          const updated = { ...res.data, episodes: mergedEps };
+          writeAnimeCache(slug, updated);
+          state.currentAnime = updated;
+          renderAnimeDetailSidebar(updated, loadId);
           updateFavoriteButtonUI();
           renderEpisodesList();
-        }).catch(() => {});
+          syncExternalEpisodeNumbers(updated.title, slug, loadId);
+        }).catch(() => {
+          syncExternalEpisodeNumbers(cachedDetail.title, slug, loadId);
+        });
         return;
       }
 
       try {
-        const res = await apiRequest(`/api/anime/${encodeURIComponent(slug)}`);
+        const res = await apiRequest(`/api/anime/${encodeURIComponent(slug)}`, { fresh: true });
         if (loadId !== state.activeLoadId) return;
 
         const detail = res.data;
@@ -4335,6 +4789,7 @@
 
         state.currentEpisodeNumber = targetEp;
         renderEpisodesList();
+        syncExternalEpisodeNumbers(detail.title, slug, loadId);
         await loadEpisode(targetEp, skipBroadcast, loadId);
       } catch (err) {
         if (loadId !== state.activeLoadId) return;
@@ -4460,8 +4915,14 @@
        ========================================================================= */
     async function loadEpisode(episodeNumber, skipBroadcast = false, expectedLoadId = null) {
       const loadId = expectedLoadId != null ? expectedLoadId : ++state.activeLoadId;
+      const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber);
       state.currentEpisodeNumber = episodeNumber;
-      state.roomSeconds = 0;
+      if (!state.isApplyingRemoteSync && !state.pendingRemoteRoom) {
+        state.roomSeconds = 0;
+      }
+      if (isChangingEp && !skipBroadcast && !state.pendingResumeSeconds) {
+        state.pendingResumeSeconds = 0;
+      }
       updateClockUI();
       renderEpisodesList();
 
@@ -4475,7 +4936,8 @@
 
       try {
         const res = await apiRequest(
-          `/api/anime/${encodeURIComponent(state.currentSlug)}/${encodeURIComponent(episodeNumber)}`
+          `/api/anime/${encodeURIComponent(state.currentSlug)}/${encodeURIComponent(episodeNumber)}`,
+          { fresh: true }
         );
         if (loadId !== state.activeLoadId) return;
         const epData = res.data || {};
@@ -4484,26 +4946,27 @@
         const embeds = Array.isArray(epData.embeds) ? epData.embeds : [];
         const downloads = Array.isArray(epData.downloads) ? epData.downloads : [];
 
-        // Construir lista de fuentes: priorizar cualquier URL directa reproducible en <video> HTML5
         const sources = [];
         embeds.forEach((emb, i) => {
-          if (!emb?.url) return;
-          const direct = isDirectVideoUrl(emb.url);
+          const cleanUrl = NET.sanitizeHttpUrl(emb?.url, false);
+          if (!cleanUrl) return;
+          const direct = isDirectVideoUrl(cleanUrl);
           sources.push({
             id: `embed-${i}`,
             label: `${emb.name || 'Servidor'} (${emb.type || 'SUB'})`,
-            url: emb.url,
+            url: cleanUrl,
             mode: direct ? 'video' : 'iframe',
             isDirect: direct
           });
         });
 
         downloads.forEach((dl, i) => {
-          if (dl?.url && isDirectVideoUrl(dl.url)) {
+          const cleanUrl = NET.sanitizeHttpUrl(dl?.url, false);
+          if (cleanUrl && isDirectVideoUrl(cleanUrl)) {
             sources.push({
               id: `dl-video-${i}`,
               label: `${dl.name || 'Directo'} HTML5 (${dl.type || 'SUB'})`,
-              url: dl.url,
+              url: cleanUrl,
               mode: 'video',
               isDirect: true
             });
@@ -4513,14 +4976,13 @@
         const getSourcePriority = (s) => {
           if (s.isDirect) return 100;
           const u = (s.url || '').toLowerCase();
-          if (u.includes('zilla-networks.com')) return 10;
-          if (u.includes('mp4upload.com')) return 30;
+          if (NET.re.blockedEmbed && NET.re.blockedEmbed.test(u)) return 10;
+          if (u.includes('mp4upload')) return 30;
           if (u.includes('byse') || u.includes('upn')) return 60;
           if (u.includes('voe.')) return 50;
           return 40;
         };
 
-        // Ordenar poniendo primero streams directos (<video>) y servidores embed compatibles antes que hosts bloqueados por X-Frame-Options
         sources.sort((a, b) => getSourcePriority(b) - getSourcePriority(a));
         state.sources = sources;
         state.activeServerGroup = 'ES';
@@ -4530,23 +4992,159 @@
 
         renderServersBar();
         renderDownloadsBar(downloads);
-        playActiveSource();
-        saveHistory();
+        if (!state.pendingRemoteRoom) {
+          playActiveSource();
+        }
+        const savedMatch = getHistoryList().find(x => x.slug === state.currentSlug && Number(x.episode) === Number(episodeNumber));
+        const initSec = state.pendingResumeSeconds || Number(savedMatch?.positionSeconds) || 0;
+        saveHistory(initSec, Number(savedMatch?.durationSeconds) || 0);
         searchOpenSubtitles(true);
 
-        // Cargar servidores Árabe (OkAnime + AnimeBlkom) y Alta Calidad (1080p Directo + TioAnime + Shahiid) en paralelo sin bloquear
         const arQueryTitle = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
         loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId, '', state.currentSlug);
         loadExtraHdServersForEpisode(arQueryTitle, episodeNumber, loadId, state.currentSlug);
 
-        if (!skipBroadcast) broadcastRoomState();
+        if (state.pendingRemoteRoom && state.pendingRemoteRoom.slug === state.currentSlug) {
+          const rm = state.pendingRemoteRoom;
+          state.pendingRemoteRoom = null;
+          applySyncedServerAndPlayback(rm);
+        } else if (!skipBroadcast) {
+          broadcastRoomState();
+        }
       } catch (err) {
         if (loadId !== state.activeLoadId) return;
+        if (err?.isApiJsonError && err.status === 404) {
+          state.currentEpisodeData = null;
+          state.sources = [];
+          state.activeServerGroup = 'AR';
+          state.activeSourceIdx = -1;
+          state.activeArSourceIdx = -1;
+          state.activeHdSourceIdx = -1;
+          renderServersBar();
+          renderDownloadsBar([]);
+          if (spinner) spinner.classList.remove('hidden');
+          overlay.classList.remove('hidden');
+          document.getElementById('overlay-msg').textContent =
+            `Episodio ${episodeNumber} aún buscando en servidores disponibles...`;
+          searchOpenSubtitles(true);
+          const arQueryTitle = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
+          loadArabicServersForEpisode(arQueryTitle, episodeNumber, loadId, '', state.currentSlug);
+          loadExtraHdServersForEpisode(arQueryTitle, episodeNumber, loadId, state.currentSlug);
+          saveHistory(state.pendingResumeSeconds || 0, 0);
+          if (!skipBroadcast) broadcastRoomState();
+          return;
+        }
         if (spinner) spinner.classList.add('hidden');
         overlay.classList.remove('hidden');
         document.getElementById('overlay-msg').textContent =
           `No se pudo cargar el episodio ${episodeNumber}: ${err.message}`;
       }
+    }
+
+    function escapeRegexChars(str) {
+      return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function parseOkAnimeEpisodeNumbers(html, animeSlug) {
+      const cleanSlug = String(animeSlug || '').trim().replace(/^\/+|\/+$/g, '');
+      if (!cleanSlug) return [];
+      const re = new RegExp(`/episode/${escapeRegexChars(cleanSlug)}-episode-(\\d+)(?:["'/?#\\s]|$)`, 'gi');
+      const set = new Set();
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > 0 && n < 5000) set.add(n);
+      }
+      return [...set].sort((a, b) => a - b);
+    }
+
+    function parseBlkomEpisodeNumbers(html, animeSlug) {
+      const cleanSlug = String(animeSlug || '').trim().replace(/^\/+|\/+$/g, '');
+      if (!cleanSlug) return [];
+      const re = new RegExp(`/watch/${escapeRegexChars(cleanSlug)}/(\\d+)(?:["'/?#\\s]|$)`, 'gi');
+      const set = new Set();
+      let m;
+      while ((m = re.exec(String(html || ''))) !== null) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > 0 && n < 5000) set.add(n);
+      }
+      return [...set].sort((a, b) => a - b);
+    }
+
+    function mergeAnimeEpisodeLists(existing, extraNumbers) {
+      const byNum = new Map();
+      for (const ep of Array.isArray(existing) ? existing : []) {
+        const n = Number(ep?.number);
+        if (Number.isFinite(n) && n > 0 && !byNum.has(n)) byNum.set(n, ep);
+      }
+      for (const raw of Array.isArray(extraNumbers) ? extraNumbers : []) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0 && !byNum.has(n)) byNum.set(n, { number: n, externalOnly: true });
+      }
+      return [...byNum.entries()].sort((a, b) => a[0] - b[0]).map(([, val]) => val);
+    }
+
+    function applyMergedExternalEpisodes(extraNumbers, loadId) {
+      if (loadId !== state.activeLoadId || !state.currentAnime || !Array.isArray(extraNumbers) || !extraNumbers.length) return;
+      const before = Array.isArray(state.currentAnime.episodes) ? state.currentAnime.episodes : [];
+      const beforeSet = new Set(before.map(e => Number(e?.number)));
+      const added = extraNumbers.filter(n => !beforeSet.has(Number(n)));
+      if (!added.length) return;
+      const updated = { ...state.currentAnime, episodes: mergeAnimeEpisodeLists(before, added) };
+      state.currentAnime = updated;
+      writeAnimeCache(state.currentSlug, updated);
+      renderEpisodesList();
+    }
+
+    function syncCurrentAnimeFromLatestEpisodes(latestList) {
+      if (!state.currentAnime || !state.currentSlug || !Array.isArray(latestList)) return;
+      const nums = [];
+      for (const item of latestList) {
+        const s = extractAnimeSlug(item);
+        const n = Number(item?.number);
+        if (s === state.currentSlug && Number.isFinite(n) && n > 0) nums.push(n);
+      }
+      if (nums.length) applyMergedExternalEpisodes(nums, state.activeLoadId);
+    }
+
+    async function syncExternalEpisodeNumbers(title, slug, loadId) {
+      if (!slug || loadId !== state.activeLoadId) return;
+      const cleanTitle = String(title || slug.replace(/-/g, ' '))
+        .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
+        .trim();
+      const cleanSlug = slug.replace(/-(latino|castellano|sub-espanol)$/i, '');
+
+      const checkOkAnime = async () => {
+        try {
+          const jsonText = await fetchProxiedText(`${CONFIG.okanimeBase}/api/search?q=${encodeURIComponent(cleanTitle)}`, 5500, true);
+          const matches = parseOkAnimeSearchJson(jsonText);
+          const best = pickBestArabicTitleMatch(matches, cleanTitle);
+          const targetSlug = best?.slug || cleanSlug;
+          if (!targetSlug) return [];
+          const html = await fetchProxiedText(`${CONFIG.okanimeBase}/anime/${encodeURIComponent(targetSlug)}`, 5500, true);
+          return parseOkAnimeEpisodeNumbers(html, targetSlug);
+        } catch {
+          return [];
+        }
+      };
+
+      const checkBlkom = async () => {
+        try {
+          const searchHtml = await fetchProxiedText(`${CONFIG.blkomBase}/search?query=${encodeURIComponent(cleanTitle)}`, 5500, true);
+          const matches = parseBlkomSearch(searchHtml);
+          const best = pickBestArabicTitleMatch(matches, cleanTitle);
+          const targetSlug = best?.slug || cleanSlug;
+          if (!targetSlug) return [];
+          const html = await fetchProxiedText(`${CONFIG.blkomBase}/anime/${encodeURIComponent(targetSlug)}`, 5500, true);
+          return parseBlkomEpisodeNumbers(html, targetSlug);
+        } catch {
+          return [];
+        }
+      };
+
+      const [okNums, blkNums] = await Promise.all([checkOkAnime(), checkBlkom()]);
+      if (loadId !== state.activeLoadId) return;
+      applyMergedExternalEpisodes([...okNums, ...blkNums], loadId);
     }
 
     const SEQUEL_OR_SPINOFF_TOKENS = new Set([
@@ -4622,7 +5220,7 @@
     }
 
     async function fetchOkAnimeEpisodeServers(slug, cleanTitle, epNum, directUrl = '') {
-      if (directUrl && /okanime\.xyz/i.test(directUrl)) {
+      if (directUrl && NET.re.ar1Match && NET.re.ar1Match.test(directUrl)) {
         const html = await fetchProxiedText(directUrl).catch(() => '');
         return parseOkAnimeEpisodeServers(html);
       }
@@ -4635,7 +5233,6 @@
         if (parsed.length) return parsed;
       }
 
-      // Usar API JSON rápida de OkAnime (/api/search?q=...) + coincidencia estricta
       const jsonText = await fetchProxiedText(`${CONFIG.okanimeBase}/api/search?q=${encodeURIComponent(cleanTitle)}`).catch(() => '');
       const matches = parseOkAnimeSearchJson(jsonText);
       const best = pickBestArabicTitleMatch(matches, cleanTitle);
@@ -4646,7 +5243,7 @@
       if (servers.length) return servers;
 
       const animeHtml = await fetchProxiedText(best.url).catch(() => '');
-      const epLinks = [...String(animeHtml).matchAll(/href="(https:\/\/ww3\.okanime\.xyz\/episode\/[^"]+)"/gi)].map(m => m[1]);
+      const epLinks = [...String(animeHtml).matchAll(NET.re.ar1EpHrefAll)].map(m => m[1]);
       const matchedEpUrl = epLinks.find(u => new RegExp(`episode-${epNum}(?:$|\\b)`, 'i').test(u));
       if (!matchedEpUrl) return [];
       const fallbackHtml = await fetchProxiedText(matchedEpUrl).catch(() => '');
@@ -4654,7 +5251,7 @@
     }
 
     async function fetchBlkomEpisodeServers(slug, cleanTitle, epNum, directUrl = '') {
-      if (directUrl && /animeblkom\.net/i.test(directUrl)) {
+      if (directUrl && NET.re.ar2Match && NET.re.ar2Match.test(directUrl)) {
         const html = await fetchProxiedText(directUrl).catch(() => '');
         return parseBlkomEpisodeServers(html);
       }
@@ -4720,13 +5317,26 @@
           state.arEpisodeStatus = 'empty';
           state.arEpisodeEmptyReason = 'Sin coincidencia AR para este episodio';
           renderArabicServersBar();
+          if (!state.sources.length && state.hdEpisodeStatus !== 'loading' && !state.hdSources.length) {
+            const ovMsg = document.getElementById('overlay-msg');
+            const sp = document.getElementById('overlay-spinner');
+            if (sp) sp.classList.add('hidden');
+            if (ovMsg) ovMsg.textContent = `Episodio ${epNum} aún no disponible en las fuentes consultadas.`;
+          }
           return;
         }
 
         writeArCache(cacheKey, combined);
         state.arSources = combined;
         state.arEpisodeStatus = 'ready';
-        renderArabicServersBar();
+        if (!state.sources.length && state.activeHdSourceIdx < 0) {
+          state.activeServerGroup = 'AR';
+          state.activeArSourceIdx = 0;
+          renderServersBar();
+          playActiveSource();
+        } else {
+          renderArabicServersBar();
+        }
         extractDirectHdFromArSources(combined, loadId);
       } catch (err) {
         if (loadId !== state.activeLoadId) return;
@@ -4744,9 +5354,9 @@
 
     function fetchManualArabicEpisode() {
       const input = document.getElementById('ar-episode-url-input');
-      const url = (input?.value || '').trim();
+      const url = NET.sanitizeHttpUrl((input?.value || '').trim(), false);
       if (!url) {
-        showToast('Pega la URL de episodio de OkAnime o AnimeBlkom');
+        showToast('Pega una URL válida del episodio en árabe');
         return;
       }
       const title = state.currentAnime?.title || state.currentSlug;
@@ -4756,12 +5366,12 @@
     function renderArabicServersBar() {
       const box = document.getElementById('ar-servers-container');
       if (!box) return;
-      box.innerHTML = '<span class="group-label">Servidores AR (OkAnime · Blkom):</span>';
+      box.innerHTML = '<span class="group-label">Servidores AR (Árabe):</span>';
 
       if (state.arEpisodeStatus === 'loading') {
         const msg = document.createElement('span');
         msg.className = 'section-sub';
-        msg.textContent = 'Buscando en OkAnime y AnimeBlkom...';
+        msg.textContent = 'Buscando servidores en árabe...';
         box.appendChild(msg);
         return;
       }
@@ -4778,6 +5388,7 @@
             state.activeArSourceIdx = idx;
             renderServersBar();
             playActiveSource();
+            if (!state.isApplyingRemoteSync) broadcastRoomState();
           };
           box.appendChild(btn);
         });
@@ -4802,7 +5413,7 @@
       urlToggleBtn.type = 'button';
       urlToggleBtn.className = 'btn btn-sm';
       urlToggleBtn.textContent = 'URL AR';
-      urlToggleBtn.title = 'Pegar enlace de episodio de OkAnime o AnimeBlkom';
+      urlToggleBtn.title = 'Pegar enlace de episodio en árabe';
       urlToggleBtn.onclick = () => toggleManualArabicUrl();
       box.appendChild(urlToggleBtn);
     }
@@ -4815,7 +5426,7 @@
         if (lbl.includes('1080p') && s.isDirect) return 100;
         if (lbl.includes('720p') && s.isDirect) return 90;
         if (s.isDirect) return 85;
-        if (lbl.includes('1080p') || lbl.includes('megamax')) return 75;
+        if (lbl.includes('1080p')) return 75;
         if (lbl.includes('voe') || lbl.includes('mega')) return 65;
         return 50;
       };
@@ -4830,8 +5441,8 @@
 
     async function extractDirectHdFromArSources(arList, loadId) {
       if (!Array.isArray(arList) || !arList.length) return;
-      const bkSrc = arList.find(s => /bkvideo\.site\/embedvideo\//i.test(s.url || ''));
-      const svSrc = arList.find(s => /sendvid\.com\/embed\//i.test(s.url || ''));
+      const bkSrc = arList.find(s => NET.re.bkEmbed && NET.re.bkEmbed.test(s.url || ''));
+      const svSrc = arList.find(s => NET.re.svEmbed && NET.re.svEmbed.test(s.url || ''));
       const tasks = [];
       if (bkSrc) {
         tasks.push(
@@ -4951,6 +5562,13 @@
           state.hdSources = merged;
           state.hdEpisodeStatus = 'ready';
           writeArCache(cacheKey, merged);
+          if (!state.sources.length && !state.arSources.length && state.activeHdSourceIdx < 0) {
+            state.activeServerGroup = 'HD';
+            state.activeHdSourceIdx = 0;
+            renderServersBar();
+            playActiveSource();
+            return;
+          }
         } else if (!state.hdSources.length) {
           state.hdEpisodeStatus = 'empty';
           state.hdEpisodeEmptyReason = 'Sin servidores HD adicionales para este episodio';
@@ -4969,7 +5587,7 @@
     function renderHdServersBar() {
       const box = document.getElementById('hd-servers-container');
       if (!box) return;
-      box.innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · MonosChinos · TioAnime · Shahiid):</span>';
+      box.innerHTML = '<span class="group-label">Servidores Alta Calidad · 1080p / HTML5 (Directo · HD):</span>';
 
       if (state.hdSources.length) {
         state.hdSources.forEach((src, idx) => {
@@ -4983,6 +5601,7 @@
             state.activeHdSourceIdx = idx;
             renderServersBar();
             playActiveSource();
+            if (!state.isApplyingRemoteSync) broadcastRoomState();
           };
           box.appendChild(btn);
         });
@@ -4998,7 +5617,7 @@
       if (state.hdEpisodeStatus === 'loading') {
         const msg = document.createElement('span');
         msg.className = 'section-sub';
-        msg.textContent = 'Extrayendo 1080p directo, TioAnime y Shahiid...';
+        msg.textContent = 'Extrayendo 1080p directo y fuentes HD...';
         box.appendChild(msg);
       } else {
         const msg = document.createElement('span');
@@ -5011,7 +5630,7 @@
     function renderServersBar() {
       const box = document.getElementById('servers-container');
       if (box) {
-        box.innerHTML = '<span class="group-label">Servidores ES (AnimeAV1):</span>';
+        box.innerHTML = '<span class="group-label">Servidores ES (Español):</span>';
 
         if (!state.sources.length) {
           const empty = document.createElement('span');
@@ -5030,6 +5649,7 @@
               state.activeSourceIdx = idx;
               renderServersBar();
               playActiveSource();
+              if (!state.isApplyingRemoteSync) broadcastRoomState();
             };
             box.appendChild(btn);
           });
@@ -5136,7 +5756,57 @@
       }
     }
 
-    function playInIframe(url) {
+    function formatMMSS(totalSec) {
+      const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function bindVideoListenersOnce() {
+      const video = document.getElementById('native-video');
+      if (!video || state.videoListenersBound) return;
+      state.videoListenersBound = true;
+
+      video.addEventListener('timeupdate', () => {
+        if (video.classList.contains('hidden')) return;
+        const cur = Math.floor(video.currentTime || 0);
+        const dur = Math.floor(Number.isFinite(video.duration) ? video.duration : 0);
+        if (state.roomId && !state.isApplyingRemoteSync && !video.paused) {
+          state.roomSeconds = cur;
+          updateClockUI();
+        }
+        const now = Date.now();
+        if (cur > 0 && now - (state.lastProgressSyncTs || 0) >= 8000) {
+          state.lastProgressSyncTs = now;
+          saveHistory(cur, dur);
+        }
+      });
+
+      const handlePlaybackInteraction = (evtName) => {
+        if (video.classList.contains('hidden')) return;
+        const cur = Math.floor(video.currentTime || 0);
+        const dur = Math.floor(Number.isFinite(video.duration) ? video.duration : 0);
+        saveHistory(cur, dur);
+        if (state.roomId && !state.isApplyingRemoteSync) {
+          state.roomPlaying = !video.paused;
+          state.roomSeconds = cur;
+          updateClockUI();
+          pushW2gPlaybackToCloudAndPeers();
+        }
+      };
+
+      video.addEventListener('seeked', () => handlePlaybackInteraction('seeked'));
+      video.addEventListener('play', () => handlePlaybackInteraction('play'));
+      video.addEventListener('pause', () => {
+        if (!video.ended) handlePlaybackInteraction('pause');
+      });
+    }
+
+    function playInIframe(rawUrl) {
+      const url = NET.sanitizeHttpUrl(rawUrl, false);
       const video = document.getElementById('native-video');
       const iframe = document.getElementById('anime-iframe');
       const overlay = document.getElementById('player-overlay');
@@ -5150,18 +5820,24 @@
       video.classList.add('hidden');
 
       clearTimeout(state.overlayTimer);
+      if (!url) {
+        overlay.classList.remove('hidden');
+        document.getElementById('overlay-msg').textContent = 'URL de servidor no válida.';
+        return;
+      }
+
       notice.classList.remove('hidden');
       const extLink = document.getElementById('open-embed-external');
       if (extLink) extLink.href = url;
 
-      if (/zilla-networks\.com/i.test(url)) {
+      if (NET.re.blockedEmbed && NET.re.blockedEmbed.test(url)) {
         iframe.onload = null;
         iframe.src = 'about:blank';
         iframe.classList.add('hidden');
         if (spinner) spinner.classList.add('hidden');
         overlay.classList.remove('hidden');
         document.getElementById('overlay-msg').textContent =
-          'Este servidor (HLS / zilla-networks) bloquea la reproducción dentro de iframes externos.';
+          'Este servidor bloquea la reproducción dentro de iframes externos.';
         if (actions) {
           actions.innerHTML = '';
           if (state.sources.length > 1) {
@@ -5205,17 +5881,47 @@
       }
     }
 
-    async function playInNativeVideo(streamUrl, triedProxy = false) {
+    function applyInitialVideoTime(video) {
+      if (!video) return;
+      if (state.roomId && state.roomSeconds > 2) {
+        state.isApplyingRemoteSync = true;
+        try { video.currentTime = state.roomSeconds; } catch {}
+        if (state.roomPlaying) video.play().catch(() => {});
+        else video.pause();
+        setTimeout(() => { state.isApplyingRemoteSync = false; }, 450);
+        return;
+      }
+      if (state.pendingResumeSeconds > 3) {
+        const dur = Number.isFinite(video.duration) ? video.duration : 0;
+        if (!dur || state.pendingResumeSeconds < dur - 10) {
+          try {
+            video.currentTime = state.pendingResumeSeconds;
+            showToast(`Retomando desde el minuto ${formatMMSS(state.pendingResumeSeconds)}`);
+          } catch {}
+        }
+        state.pendingResumeSeconds = 0;
+      }
+    }
+
+    async function playInNativeVideo(rawStreamUrl, triedProxy = false) {
+      const streamUrl = NET.sanitizeHttpUrl(rawStreamUrl, true);
       const video = document.getElementById('native-video');
       const iframe = document.getElementById('anime-iframe');
       const overlay = document.getElementById('player-overlay');
       const notice = document.getElementById('iframe-notice');
 
+      bindVideoListenersOnce();
       iframe.src = 'about:blank';
       iframe.classList.add('hidden');
       notice.classList.add('hidden');
       video.classList.remove('hidden');
       overlay.classList.remove('hidden');
+
+      if (!streamUrl) {
+        document.getElementById('overlay-msg').textContent = 'URL de vídeo no válida.';
+        return;
+      }
+
       document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HTML5...';
 
       destroyHls();
@@ -5234,7 +5940,10 @@
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           overlay.classList.add('hidden');
-          video.play().catch(() => {});
+          applyInitialVideoTime(video);
+          if (!state.roomId || state.roomPlaying) {
+            video.play().catch(() => {});
+          }
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal && !triedProxy && CONFIG.proxyUrl && !streamUrl.startsWith('blob:')) {
@@ -5248,6 +5957,7 @@
         video.src = effectiveUrl;
         video.onloadedmetadata = () => {
           overlay.classList.add('hidden');
+          applyInitialVideoTime(video);
           if (state.pendingSubtitle) {
             attachVttToVideo(state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang);
           }
@@ -5260,7 +5970,9 @@
             showToast('No se pudo cargar este archivo de vídeo en HTML5');
           }
         };
-        video.play().catch(() => { overlay.classList.add('hidden'); });
+        if (!state.roomId || state.roomPlaying) {
+          video.play().catch(() => { overlay.classList.add('hidden'); });
+        }
       }
 
       if (state.pendingSubtitle) {
@@ -5392,7 +6104,7 @@
       if (!silent) statusEl.textContent = 'Buscando subtítulos ES / AR en OpenSubtitles...';
 
       try {
-        const armRes = await fetchWithTimeout(`https://arm.haglund.dev/api/v2/ids?source=myanimelist&id=${encodeURIComponent(malId)}`);
+        const armRes = await fetchWithTimeout(`${NET.arm}/api/v2/ids?source=myanimelist&id=${encodeURIComponent(malId)}`);
         const armData = await armRes.json();
         if (!armData?.imdb) {
           if (!state.pendingSubtitle) {
@@ -5401,7 +6113,7 @@
           return;
         }
 
-        const stremioUrl = `https://opensubtitles-v3.strem.io/subtitles/series/${armData.imdb}:${season}:${ep}.json`;
+        const stremioUrl = `${NET.subs}/subtitles/series/${armData.imdb}:${season}:${ep}.json`;
         const subsRes = await fetchWithTimeout(buildProxyUrl(stremioUrl));
         const subsData = await subsRes.json();
         const filtered = (subsData.subtitles || []).filter(s => s && (s.lang === 'spa' || s.lang === 'ara') && s.url);
@@ -5494,13 +6206,14 @@
         schedule: { view: 'tab-schedule', nav: 'nav-schedule', hash: '#calendario' },
         explore: { view: 'tab-explore', nav: 'nav-explore', hash: '#explorar' },
         w2g: { view: 'tab-w2g', nav: 'nav-w2g', hash: '#watch2together' },
+        social: { view: 'tab-social', nav: 'nav-social', hash: '#amigos' },
         search: { view: 'tab-search', nav: 'nav-explore', hash: '#buscar' }
       };
 
       const target = tabMap[tab] || tabMap.home;
       document.getElementById(target.view)?.classList.remove('hidden');
 
-      ['nav-home', 'nav-latest', 'nav-schedule', 'nav-explore', 'nav-w2g'].forEach(id => {
+      ['nav-home', 'nav-latest', 'nav-schedule', 'nav-explore', 'nav-w2g', 'nav-social'].forEach(id => {
         document.getElementById(id)?.classList.toggle('active', id === target.nav);
       });
 
@@ -5516,6 +6229,9 @@
         loadWeeklySchedule();
       } else if (tab === 'w2g') {
         syncW2gHubUI();
+      } else if (tab === 'social') {
+        renderSocialTab();
+        loadDefaultUsersIfEmpty();
       }
 
       if (!opts.skipHash) {
@@ -5594,16 +6310,7 @@
         showToast('Código o enlace de sala no válido');
         return;
       }
-      state.isHost = false;
-      activateRoomUI(roomId);
-      initPeer(roomId, false);
-      appendSystemMsg(`Conectando a la sala ${roomId}...`);
-      const targetSlug = slug || extractAnimeSlug(state.spotlights[0]);
-      if (targetSlug) {
-        await openAnimeBySlug(targetSlug, ep, true);
-      } else {
-        returnToActiveRoom();
-      }
+      await enterSharedRoom(roomId, false, slug, ep);
     }
 
     function returnToActiveRoom() {
@@ -5616,11 +6323,80 @@
     }
 
     function getCloudState() {
-      return window.BYMONTA_CLOUD?.getState?.() || { ready: false, user: null, favorites: [], history: [] };
+      return window.BYMONTA_CLOUD?.getState?.() || {
+        ready: false,
+        user: null,
+        unverifiedUser: null,
+        favorites: [],
+        history: [],
+        friendRequests: [],
+        chats: []
+      };
     }
 
     function isCloudAuthenticated() {
       return Boolean(getCloudState().user);
+    }
+
+    /* =========================================================================
+       CUENTA FIREBASE (GOOGLE + USUARIO/CORREO Y CONTRASEÑA + VERIFICACIÓN)
+       ========================================================================= */
+    function openAuthModal(mode = 'login') {
+      const modal = document.getElementById('auth-modal');
+      if (!modal) return;
+      modal.classList.remove('hidden');
+      setAuthModalMode(mode);
+    }
+
+    function closeAuthModal() {
+      document.getElementById('auth-modal')?.classList.add('hidden');
+      const errBox = document.getElementById('auth-modal-error');
+      if (errBox) {
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+      }
+    }
+
+    function setAuthModalMode(mode = 'login') {
+      const isReg = mode === 'register';
+      document.getElementById('auth-tab-login')?.classList.toggle('active', !isReg);
+      document.getElementById('auth-tab-register')?.classList.toggle('active', isReg);
+      document.getElementById('auth-login-form')?.classList.toggle('hidden', isReg);
+      document.getElementById('auth-register-form')?.classList.toggle('hidden', !isReg);
+      const errBox = document.getElementById('auth-modal-error');
+      if (errBox) {
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+      }
+    }
+
+    function showAuthModalError(msg) {
+      const errBox = document.getElementById('auth-modal-error');
+      if (!errBox) {
+        showToast(msg);
+        return;
+      }
+      errBox.textContent = msg;
+      errBox.classList.remove('hidden');
+    }
+
+    function mapFirebaseAuthError(err) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user') return 'Inicio de sesión cancelado.';
+      if (code === 'auth/popup-blocked') return 'Tu navegador bloqueó la ventana emergente de Google.';
+      if (code === 'auth/email-already-in-use') return 'Ese correo ya está registrado. Inicia sesión o usa otro correo.';
+      if (code === 'auth/invalid-email') return 'Correo electrónico no válido.';
+      if (code === 'auth/weak-password') return 'La contraseña es muy débil (mínimo 6 caracteres).';
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        return 'Correo o contraseña incorrectos.';
+      }
+      if (code === 'auth/operation-not-allowed') {
+        return 'Activa el método Correo/Contraseña en Firebase Console -> Authentication -> Sign-in method.';
+      }
+      if (code === 'auth/unauthorized-domain') {
+        return 'Añade este dominio en Firebase Console -> Authentication -> Settings -> Authorized domains.';
+      }
+      return err?.message || 'Error de autenticación.';
     }
 
     function syncAuthUI(snapshot) {
@@ -5630,53 +6406,143 @@
       const avatar = document.getElementById('auth-avatar');
       const userName = document.getElementById('auth-user-name');
       const banner = document.getElementById('cloud-cta-banner');
+      const verifyBanner = document.getElementById('cloud-verify-banner');
+      const verifyText = document.getElementById('cloud-verify-text');
       const favSub = document.getElementById('favorites-sub');
       const contSub = document.getElementById('continue-sub');
+      const reqBadge = document.getElementById('friend-req-badge');
+
+      if (snap.unverifiedUser) {
+        verifyBanner?.classList.remove('hidden');
+        if (verifyText) {
+          verifyText.textContent = `Enviamos un correo de verificación a ${snap.unverifiedUser.email || 'tu correo'}. Ábrelo y pulsa "Ya verifiqué mi correo".`;
+        }
+      } else {
+        verifyBanner?.classList.add('hidden');
+      }
 
       if (snap.user) {
+        state.userName = snap.user.displayName || snap.user.username || state.userName;
         signInBtn?.classList.add('hidden');
         userPill?.classList.remove('hidden');
         banner?.classList.add('hidden');
-        if (userName) userName.textContent = snap.user.displayName || 'Mi cuenta';
+        if (userName) userName.textContent = snap.user.displayName || snap.user.username || 'Mi cuenta';
         if (avatar) {
-          if (snap.user.photoURL) {
-            avatar.src = snap.user.photoURL;
+          const safeAvatar = NET.sanitizeHttpUrl(snap.user.photoURL, false);
+          if (safeAvatar) {
+            avatar.src = safeAvatar;
             avatar.classList.remove('hidden');
           } else {
             avatar.classList.add('hidden');
           }
         }
-        if (favSub) favSub.textContent = 'Sincronizado en la nube con tu cuenta';
-        if (contSub) contSub.textContent = 'Historial sincronizado en tu cuenta';
+        if (favSub) favSub.textContent = 'Sincronizado en tu cuenta (Me gusta)';
+        if (contSub) contSub.textContent = 'Capítulo y minuto guardados en tu cuenta';
+
+        const pendingInCount = (snap.friendRequests || []).filter(
+          r => r.status === 'pending' && r.toUid === snap.user.uid
+        ).length;
+        if (reqBadge) {
+          reqBadge.textContent = String(pendingInCount);
+          reqBadge.classList.toggle('hidden', pendingInCount === 0);
+        }
       } else {
         signInBtn?.classList.remove('hidden');
         userPill?.classList.add('hidden');
         banner?.classList.remove('hidden');
-        if (favSub) favSub.textContent = 'Guardado localmente · Conecta Google para guardarlo en la nube';
-        if (contSub) contSub.textContent = 'Guardado en este navegador · Conecta Google para sincronizar';
+        reqBadge?.classList.add('hidden');
+        if (favSub) favSub.textContent = 'Guardado localmente · Inicia sesión para guardarlo en tu cuenta';
+        if (contSub) contSub.textContent = 'Guardado localmente · Conecta tu cuenta para no perder el minuto';
+      }
+
+      if (!document.getElementById('tab-social')?.classList.contains('hidden')) {
+        renderSocialTab();
       }
     }
 
     async function handleCloudSignIn() {
       if (!window.BYMONTA_CLOUD) {
-        showToast('Inicializando conexión con Firebase, inténtalo de nuevo en un segundo');
+        showToast('Inicializando conexión con Firebase...');
         return;
       }
       try {
         await window.BYMONTA_CLOUD.signInWithGoogle();
-        showToast('Sesión iniciada: favoritos e historial sincronizados en la nube');
+        closeAuthModal();
+        showToast('Sesión iniciada: favoritos, historial y perfil sincronizados');
       } catch (err) {
-        const msg = err?.code === 'auth/popup-closed-by-user'
-          ? 'Inicio de sesión cancelado'
-          : err?.code === 'auth/popup-blocked'
-            ? 'Tu navegador bloqueó la ventana emergente de Google'
-            : 'No se pudo iniciar sesión con Google';
-        showToast(msg);
+        showAuthModalError(mapFirebaseAuthError(err));
+      }
+    }
+
+    async function submitEmailLogin(e) {
+      e.preventDefault();
+      if (!window.BYMONTA_CLOUD) return;
+      const email = document.getElementById('login-email-input')?.value?.trim() || '';
+      const pass = document.getElementById('login-pass-input')?.value || '';
+      const btn = document.getElementById('login-submit-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await window.BYMONTA_CLOUD.signInWithEmailPassword(email, pass);
+        closeAuthModal();
+        if (!res.emailVerified) {
+          showToast('Revisa tu correo para verificar la cuenta y activar la nube');
+        } else {
+          showToast('Sesión iniciada correctamente');
+        }
+      } catch (err) {
+        showAuthModalError(mapFirebaseAuthError(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function submitEmailRegister(e) {
+      e.preventDefault();
+      if (!window.BYMONTA_CLOUD) return;
+      const username = document.getElementById('reg-username-input')?.value?.trim() || '';
+      const email = document.getElementById('reg-email-input')?.value?.trim() || '';
+      const pass = document.getElementById('reg-pass-input')?.value || '';
+      const btn = document.getElementById('register-submit-btn');
+      if (btn) btn.disabled = true;
+      try {
+        await window.BYMONTA_CLOUD.signUpWithUsernameEmailPassword(username, email, pass);
+        closeAuthModal();
+        showToast('Cuenta creada. Verifica el enlace enviado a tu correo electrónico.');
+      } catch (err) {
+        showAuthModalError(mapFirebaseAuthError(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function handleResendVerification() {
+      try {
+        await window.BYMONTA_CLOUD?.resendVerificationEmail();
+        showToast('Correo de verificación reenviado');
+      } catch (err) {
+        showToast(mapFirebaseAuthError(err));
+      }
+    }
+
+    async function handleCheckVerification() {
+      try {
+        const ok = await window.BYMONTA_CLOUD?.refreshEmailVerification();
+        if (ok) {
+          showToast('Correo verificado. Tu perfil y favoritos están activos.');
+        } else {
+          showToast('El correo aún aparece pendiente. Confirma el enlace en tu bandeja.');
+        }
+      } catch (err) {
+        showToast('No se pudo comprobar la verificación ahora');
       }
     }
 
     async function handleCloudSignOut() {
       try {
+        state.chatUnsub?.();
+        state.chatUnsub = null;
+        state.activeChatFriend = null;
+        state.currentChatMessages = [];
         await window.BYMONTA_CLOUD?.signOutUser();
         showToast('Sesión cerrada');
       } catch (err) {
@@ -5684,16 +6550,19 @@
       }
     }
 
+    /* =========================================================================
+       FAVORITOS (ME GUSTA) E HISTORIAL (CAPÍTULO + MINUTO EXACTO)
+       ========================================================================= */
     function getFavorites() {
       const cloud = getCloudState();
       if (cloud.user) return cloud.favorites || [];
-      try { return JSON.parse(localStorage.getItem(CONFIG.favoritesKey) || '[]'); } catch (e) { return []; }
+      try { return JSON.parse(localStorage.getItem(CONFIG.favoritesKey) || '[]'); } catch { return []; }
     }
 
     function getHistoryList() {
       const cloud = getCloudState();
       if (cloud.user) return cloud.history || [];
-      try { return JSON.parse(localStorage.getItem(CONFIG.storageKey) || '[]'); } catch (e) { return []; }
+      try { return JSON.parse(localStorage.getItem(CONFIG.storageKey) || '[]'); } catch { return []; }
     }
 
     function isFavoriteSlug(slug) {
@@ -5704,7 +6573,7 @@
       const btn = document.getElementById('fav-toggle-btn');
       if (!btn) return;
       const fav = isFavoriteSlug(state.currentSlug);
-      btn.textContent = fav ? '★ En favoritos' : '☆ Añadir a favoritos';
+      btn.textContent = fav ? '♥ En favoritos (Me gusta)' : '♡ Me gusta / Favorito';
       btn.classList.toggle('btn-active', fav);
     }
 
@@ -5724,12 +6593,12 @@
         try {
           if (exists) {
             await window.BYMONTA_CLOUD.removeFavorite(state.currentSlug);
-            showToast('Eliminado de favoritos en la nube');
+            showToast('Quitado de tus favoritos');
           } else {
             await window.BYMONTA_CLOUD.syncFavorite(itemPayload);
-            showToast('Guardado en favoritos en tu cuenta');
+            showToast('Guardado en Me gusta / Favoritos');
           }
-        } catch (err) {
+        } catch {
           showToast('Error guardando favorito en Firebase');
         }
         return;
@@ -5738,12 +6607,12 @@
       let next;
       if (exists) {
         next = list.filter(x => x.slug !== state.currentSlug);
-        showToast('Eliminado de favoritos');
+        showToast('Quitado de favoritos');
       } else {
         next = [itemPayload, ...list.filter(x => x.slug !== state.currentSlug)];
-        showToast('Guardado en favoritos (conecta Google para guardarlo en la nube)');
+        showToast('Guardado en favoritos (inicia sesión para sincronizar)');
       }
-      try { localStorage.setItem(CONFIG.favoritesKey, JSON.stringify(next.slice(0, 60))); } catch (e) {}
+      try { localStorage.setItem(CONFIG.favoritesKey, JSON.stringify(next.slice(0, 60))); } catch {}
       updateFavoriteButtonUI();
       renderFavorites();
     }
@@ -5753,13 +6622,13 @@
         try {
           await window.BYMONTA_CLOUD.removeFavorite(slug);
           showToast('Eliminado de favoritos');
-        } catch (err) {
+        } catch {
           showToast('Error eliminando favorito');
         }
         return;
       }
       const next = getFavorites().filter(x => x.slug !== slug);
-      try { localStorage.setItem(CONFIG.favoritesKey, JSON.stringify(next)); } catch (e) {}
+      try { localStorage.setItem(CONFIG.favoritesKey, JSON.stringify(next)); } catch {}
       renderFavorites();
       updateFavoriteButtonUI();
     }
@@ -5794,7 +6663,7 @@
         info.className = 'continue-info';
         info.innerHTML = `
           <strong>${escapeHtml(item.title)}</strong>
-          <span>Favorito · ${escapeHtml(item.type || 'Anime')}</span>
+          <span>♥ Me gusta · ${escapeHtml(item.type || 'Anime')}</span>
         `;
         openBtn.appendChild(img);
         openBtn.appendChild(info);
@@ -5812,65 +6681,17 @@
       });
     }
 
-    function exportProgressBackup() {
-      try {
-        const payload = {
-          app: 'BY_MONTA',
-          exportedAt: new Date().toISOString(),
-          favorites: getFavorites(),
-          history: getHistoryList()
-        };
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'bymonta_favoritos_historial.json';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-        showToast('Copia de favoritos e historial descargada');
-      } catch (e) {
-        showToast('No se pudo exportar la copia');
-      }
-    }
-
-    async function importProgressBackup(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        if (Array.isArray(data.favorites)) {
-          localStorage.setItem(CONFIG.favoritesKey, JSON.stringify(data.favorites.slice(0, 60)));
-          if (isCloudAuthenticated()) {
-            for (const f of data.favorites.slice(0, 40)) {
-              if (f?.slug) await window.BYMONTA_CLOUD.syncFavorite(f);
-            }
-          }
-        }
-        if (Array.isArray(data.history)) {
-          localStorage.setItem(CONFIG.storageKey, JSON.stringify(data.history.slice(0, 24)));
-          if (isCloudAuthenticated()) {
-            for (const h of data.history.slice(0, 24)) {
-              if (h?.slug) await window.BYMONTA_CLOUD.syncHistoryItem(h);
-            }
-          }
-        }
-        renderFavorites();
-        renderContinueWatching();
-        updateFavoriteButtonUI();
-        showToast('Favoritos e historial restaurados');
-      } catch (err) {
-        showToast('Archivo de copia no válido');
-      } finally {
-        e.target.value = '';
-      }
-    }
-
-    function saveHistory() {
+    function saveHistory(positionSeconds = 0, durationSeconds = 0) {
       if (!state.currentSlug || !state.currentAnime) return;
+      const cleanPos = Math.max(0, Math.floor(Number(positionSeconds) || 0));
+      const cleanDur = Math.max(0, Math.floor(Number(durationSeconds) || 0));
       const entry = {
         slug: state.currentSlug,
-        title: state.currentAnime.title,
-        cover: state.currentAnime.cover,
-        episode: state.currentEpisodeNumber,
+        title: state.currentAnime.title || state.currentSlug,
+        cover: state.currentAnime.cover || '',
+        episode: state.currentEpisodeNumber || 1,
+        positionSeconds: cleanPos,
+        durationSeconds: cleanDur,
         updatedAt: Date.now()
       };
       try {
@@ -5878,7 +6699,7 @@
           .filter(x => x.slug !== state.currentSlug);
         list.unshift(entry);
         localStorage.setItem(CONFIG.storageKey, JSON.stringify(list.slice(0, 24)));
-      } catch (e) {}
+      } catch {}
 
       if (isCloudAuthenticated()) {
         window.BYMONTA_CLOUD.syncHistoryItem(entry).catch(() => {});
@@ -5888,6 +6709,7 @@
     function renderContinueWatching() {
       const section = document.getElementById('continue-section');
       const grid = document.getElementById('continue-grid');
+      if (!section || !grid) return;
       const list = getHistoryList();
 
       if (!list.length) {
@@ -5899,17 +6721,30 @@
       section.classList.remove('hidden');
       grid.innerHTML = '';
       list.forEach(item => {
+        const epNum = item.episode || 1;
+        const posSec = Math.max(0, Math.floor(Number(item.positionSeconds) || 0));
+        const durSec = Math.max(0, Math.floor(Number(item.durationSeconds) || 0));
+        const pct = durSec > 0 ? Math.min(100, Math.round((posSec / durSec) * 100)) : (posSec > 0 ? 15 : 0);
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'continue-card';
-        btn.onclick = () => openAnimeBySlug(item.slug, item.episode || 1, false, { title: item.title, cover: item.cover });
+        btn.onclick = () => openAnimeBySlug(item.slug, epNum, false, {
+          title: item.title,
+          cover: item.cover,
+          resumeSeconds: posSec
+        });
         const img = document.createElement('img');
         applyResilientImage(img, item.cover || '', item.title || 'Portada');
         const info = document.createElement('div');
         info.className = 'continue-info';
+        const timeLabel = posSec > 0
+          ? `Cap. ${epNum} · Min ${formatMMSS(posSec)}${durSec > 0 ? ` / ${formatMMSS(durSec)}` : ''}`
+          : `Cap. ${epNum}`;
         info.innerHTML = `
           <strong>${escapeHtml(item.title)}</strong>
-          <span>Continuar · Episodio ${escapeHtml(item.episode || 1)}</span>
+          <span>${escapeHtml(timeLabel)}</span>
+          ${posSec > 0 ? `<div class="continue-progress-track"><div class="continue-progress-fill" style="width:${pct}%"></div></div>` : ''}
         `;
         btn.appendChild(img);
         btn.appendChild(info);
@@ -5917,21 +6752,446 @@
       });
     }
 
-    async function clearHistory() {
-      localStorage.removeItem(CONFIG.storageKey);
-      if (isCloudAuthenticated()) {
-        try {
-          await window.BYMONTA_CLOUD.clearCloudHistory();
-          showToast('Historial borrado de tu cuenta');
-        } catch (err) {
-          showToast('Error al limpiar historial en la nube');
+    /* =========================================================================
+       PERFILES, BÚSQUEDA DE USUARIOS, SOLICITUDES DE AMISTAD Y CHAT PRIVADO
+       ========================================================================= */
+    function renderSocialTab() {
+      const snap = getCloudState();
+      const guestBox = document.getElementById('social-guest-box');
+      const authContent = document.getElementById('social-auth-content');
+      if (!guestBox || !authContent) return;
+
+      if (!snap.user) {
+        guestBox.classList.remove('hidden');
+        authContent.classList.add('hidden');
+        return;
+      }
+
+      guestBox.classList.add('hidden');
+      authContent.classList.remove('hidden');
+
+      const myNameEl = document.getElementById('social-my-name');
+      const myUserEl = document.getElementById('social-my-username');
+      const myAvatarEl = document.getElementById('social-my-avatar');
+      const uInput = document.getElementById('profile-username-input');
+      const dInput = document.getElementById('profile-display-input');
+      const pInput = document.getElementById('profile-photo-input');
+      const bInput = document.getElementById('profile-bio-input');
+
+      if (myNameEl) myNameEl.textContent = snap.user.displayName || snap.user.username || 'Usuario';
+      if (myUserEl) myUserEl.textContent = `@${snap.user.username || 'usuario'}`;
+      if (myAvatarEl) {
+        const safeUrl = NET.sanitizeHttpUrl(snap.user.photoURL, false);
+        if (safeUrl) {
+          myAvatarEl.src = safeUrl;
+          myAvatarEl.classList.remove('hidden');
+        } else {
+          myAvatarEl.removeAttribute('src');
         }
       }
-      renderContinueWatching();
+      if (uInput && document.activeElement !== uInput) uInput.value = snap.user.username || '';
+      if (dInput && document.activeElement !== dInput) dInput.value = snap.user.displayName || '';
+      if (pInput && document.activeElement !== pInput) pInput.value = snap.user.photoURL || '';
+      if (bInput && document.activeElement !== bInput) bInput.value = snap.user.bio || '';
+
+      renderFriendRequestsSection(snap);
+      renderFriendsListSection(snap);
+      renderUserSearchResults(snap);
+    }
+
+    async function saveMyProfileForm(e) {
+      e.preventDefault();
+      if (!window.BYMONTA_CLOUD) return;
+      const username = document.getElementById('profile-username-input')?.value?.trim() || '';
+      const displayName = document.getElementById('profile-display-input')?.value?.trim() || '';
+      const photoUrl = document.getElementById('profile-photo-input')?.value?.trim() || '';
+      const bio = document.getElementById('profile-bio-input')?.value?.trim() || '';
+      try {
+        await window.BYMONTA_CLOUD.updateMyProfile({ username, displayName, photoUrl, bio });
+        showToast('Perfil actualizado');
+      } catch (err) {
+        showToast(err?.message || 'Error guardando perfil');
+      }
+    }
+
+    async function loadDefaultUsersIfEmpty() {
+      const snap = getCloudState();
+      if (!snap.user || state.socialSearchResults.length) return;
+      try {
+        const results = await window.BYMONTA_CLOUD.searchUsersByUsername('');
+        state.socialSearchResults = results || [];
+        renderUserSearchResults(getCloudState());
+      } catch {}
+    }
+
+    async function handleSearchUsers(e) {
+      e.preventDefault();
+      const q = document.getElementById('user-search-input')?.value?.trim() || '';
+      if (!window.BYMONTA_CLOUD) return;
+      try {
+        const results = await window.BYMONTA_CLOUD.searchUsersByUsername(q);
+        state.socialSearchResults = results || [];
+        renderUserSearchResults(getCloudState());
+      } catch (err) {
+        showToast(err?.message || 'No se pudo buscar perfiles');
+      }
+    }
+
+    function getRelationWithUid(targetUid, snap) {
+      const uid = snap?.user?.uid;
+      if (!uid) return null;
+      return (snap.friendRequests || []).find(
+        r => (r.fromUid === uid && r.toUid === targetUid) || (r.toUid === uid && r.fromUid === targetUid)
+      ) || null;
+    }
+
+    function renderUserSearchResults(snap) {
+      const box = document.getElementById('user-search-results');
+      if (!box) return;
+      const list = state.socialSearchResults || [];
+      box.innerHTML = '';
+      if (!list.length) {
+        box.innerHTML = '<div class="section-sub">No se encontraron otros perfiles con esa búsqueda.</div>';
+        return;
+      }
+
+      list.forEach(prof => {
+        const rel = getRelationWithUid(prof.uid, snap);
+        const row = document.createElement('div');
+        row.className = 'user-row';
+
+        const left = document.createElement('div');
+        left.className = 'user-row-meta';
+        const img = document.createElement('img');
+        img.className = 'user-mini-avatar';
+        img.alt = prof.displayName || prof.username;
+        const safeAvatar = NET.sanitizeHttpUrl(prof.photoUrl, false);
+        if (safeAvatar) img.src = safeAvatar;
+
+        const textWrap = document.createElement('div');
+        textWrap.style.minWidth = '0';
+        textWrap.innerHTML = `
+          <strong style="display:block;font-size:0.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(prof.displayName)}</strong>
+          <small style="color:var(--text-secondary);">@${escapeHtml(prof.username)}${prof.bio ? ` · ${escapeHtml(prof.bio)}` : ''}</small>
+        `;
+        left.appendChild(img);
+        left.appendChild(textWrap);
+
+        const actions = document.createElement('div');
+        actions.className = 'control-group';
+
+        if (!rel || rel.status === 'rejected') {
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'btn btn-sm btn-primary';
+          addBtn.textContent = 'Agregar amigo';
+          addBtn.onclick = () => sendFriendRequestTo(prof);
+          actions.appendChild(addBtn);
+        } else if (rel.status === 'accepted') {
+          const chatBtn = document.createElement('button');
+          chatBtn.type = 'button';
+          chatBtn.className = 'btn btn-sm btn-active';
+          chatBtn.textContent = 'Chatear';
+          chatBtn.onclick = () => openFriendChat(prof);
+          actions.appendChild(chatBtn);
+        } else if (rel.toUid === snap.user.uid) {
+          const accBtn = document.createElement('button');
+          accBtn.type = 'button';
+          accBtn.className = 'btn btn-sm btn-primary';
+          accBtn.textContent = 'Aceptar';
+          accBtn.onclick = () => acceptFriendReq(rel.id);
+          actions.appendChild(accBtn);
+        } else {
+          const pend = document.createElement('span');
+          pend.className = 'section-sub';
+          pend.textContent = 'Pendiente';
+          actions.appendChild(pend);
+        }
+
+        row.appendChild(left);
+        row.appendChild(actions);
+        box.appendChild(row);
+      });
+    }
+
+    async function sendFriendRequestTo(profile) {
+      try {
+        const res = await window.BYMONTA_CLOUD.sendFriendRequest(profile);
+        showToast(res === 'accepted' ? 'Ya sois amigos' : `Solicitud enviada a @${profile.username}`);
+      } catch (err) {
+        showToast(err?.message || 'Error enviando solicitud');
+      }
+    }
+
+    async function acceptFriendReq(reqId) {
+      try {
+        await window.BYMONTA_CLOUD.respondFriendRequest(reqId, 'accepted');
+        showToast('Solicitud aceptada. Ya podéis chatear.');
+      } catch {
+        showToast('Error aceptando solicitud');
+      }
+    }
+
+    async function rejectFriendReq(reqId) {
+      try {
+        await window.BYMONTA_CLOUD.respondFriendRequest(reqId, 'rejected');
+        showToast('Solicitud rechazada');
+      } catch {
+        showToast('Error rechazando solicitud');
+      }
+    }
+
+    async function removeFriendReq(reqId) {
+      try {
+        await window.BYMONTA_CLOUD.removeFriendOrCancelRequest(reqId);
+        showToast('Amistad o solicitud eliminada');
+      } catch {
+        showToast('Error eliminando registro');
+      }
+    }
+
+    function renderFriendRequestsSection(snap) {
+      const box = document.getElementById('friend-requests-list');
+      if (!box) return;
+      const myUid = snap.user?.uid;
+      const pending = (snap.friendRequests || []).filter(r => r.status === 'pending');
+      box.innerHTML = '';
+      if (!pending.length) {
+        box.innerHTML = '<div class="section-sub">Sin solicitudes pendientes.</div>';
+        return;
+      }
+
+      pending.forEach(req => {
+        const isIncoming = req.toUid === myUid;
+        const otherName = isIncoming ? req.fromName : req.toName;
+        const otherUser = isIncoming ? req.fromUsername : req.toUsername;
+        const otherPhoto = isIncoming ? req.fromPhoto : req.toPhoto;
+
+        const row = document.createElement('div');
+        row.className = 'user-row';
+        const left = document.createElement('div');
+        left.className = 'user-row-meta';
+        const img = document.createElement('img');
+        img.className = 'user-mini-avatar';
+        const safePhoto = NET.sanitizeHttpUrl(otherPhoto, false);
+        if (safePhoto) img.src = safePhoto;
+        const textWrap = document.createElement('div');
+        textWrap.innerHTML = `
+          <strong style="display:block;font-size:0.86rem;">${escapeHtml(otherName)}</strong>
+          <small style="color:var(--text-secondary);">@${escapeHtml(otherUser)} · ${isIncoming ? 'Quiere ser tu amigo' : 'Enviada'}</small>
+        `;
+        left.appendChild(img);
+        left.appendChild(textWrap);
+
+        const actions = document.createElement('div');
+        actions.className = 'control-group';
+        if (isIncoming) {
+          const accBtn = document.createElement('button');
+          accBtn.type = 'button';
+          accBtn.className = 'btn btn-sm btn-primary';
+          accBtn.textContent = 'Aceptar';
+          accBtn.onclick = () => acceptFriendReq(req.id);
+
+          const rejBtn = document.createElement('button');
+          rejBtn.type = 'button';
+          rejBtn.className = 'btn btn-sm';
+          rejBtn.textContent = 'Rechazar';
+          rejBtn.onclick = () => rejectFriendReq(req.id);
+
+          actions.appendChild(accBtn);
+          actions.appendChild(rejBtn);
+        } else {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-sm';
+          cancelBtn.textContent = 'Cancelar';
+          cancelBtn.onclick = () => removeFriendReq(req.id);
+          actions.appendChild(cancelBtn);
+        }
+
+        row.appendChild(left);
+        row.appendChild(actions);
+        box.appendChild(row);
+      });
+    }
+
+    function renderFriendsListSection(snap) {
+      const box = document.getElementById('friends-list');
+      if (!box) return;
+      const myUid = snap.user?.uid;
+      const accepted = (snap.friendRequests || []).filter(r => r.status === 'accepted');
+      box.innerHTML = '';
+      if (!accepted.length) {
+        box.innerHTML = '<div class="section-sub">Aún no tienes amigos aceptados. Busca usuarios arriba.</div>';
+        return;
+      }
+
+      accepted.forEach(req => {
+        const isFromMe = req.fromUid === myUid;
+        const friendProf = {
+          uid: isFromMe ? req.toUid : req.fromUid,
+          displayName: isFromMe ? req.toName : req.fromName,
+          username: isFromMe ? req.toUsername : req.fromUsername,
+          photoUrl: isFromMe ? req.toPhoto : req.fromPhoto,
+          requestId: req.id
+        };
+
+        const row = document.createElement('div');
+        row.className = 'user-row';
+        const left = document.createElement('div');
+        left.className = 'user-row-meta';
+        const img = document.createElement('img');
+        img.className = 'user-mini-avatar';
+        const safePhoto = NET.sanitizeHttpUrl(friendProf.photoUrl, false);
+        if (safePhoto) img.src = safePhoto;
+        const textWrap = document.createElement('div');
+        textWrap.innerHTML = `
+          <strong style="display:block;font-size:0.88rem;">${escapeHtml(friendProf.displayName)}</strong>
+          <small style="color:var(--text-secondary);">@${escapeHtml(friendProf.username)}</small>
+        `;
+        left.appendChild(img);
+        left.appendChild(textWrap);
+
+        const actions = document.createElement('div');
+        actions.className = 'control-group';
+
+        const chatBtn = document.createElement('button');
+        chatBtn.type = 'button';
+        const isActive = state.activeChatFriend?.uid === friendProf.uid;
+        chatBtn.className = `btn btn-sm ${isActive ? 'btn-active' : 'btn-primary'}`;
+        chatBtn.textContent = 'Chat';
+        chatBtn.onclick = () => openFriendChat(friendProf);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-sm';
+        delBtn.textContent = '✕';
+        delBtn.title = 'Eliminar amigo';
+        delBtn.onclick = () => removeFriendReq(req.id);
+
+        actions.appendChild(chatBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(left);
+        row.appendChild(actions);
+        box.appendChild(row);
+      });
+    }
+
+    function openFriendChat(friendProf) {
+      if (!friendProf?.uid || !window.BYMONTA_CLOUD) return;
+      state.chatUnsub?.();
+      state.activeChatFriend = friendProf;
+
+      const titleEl = document.getElementById('friend-chat-title');
+      const subEl = document.getElementById('friend-chat-sub');
+      const inputEl = document.getElementById('friend-chat-input');
+      const sendBtn = document.getElementById('friend-chat-send-btn');
+      const invBtn = document.getElementById('friend-invite-w2g-btn');
+      const msgBox = document.getElementById('friend-chat-messages');
+
+      if (titleEl) titleEl.textContent = `Chat con ${friendProf.displayName}`;
+      if (subEl) subEl.textContent = `@${friendProf.username} · Mensajes privados en tiempo real`;
+      if (inputEl) inputEl.disabled = false;
+      if (sendBtn) sendBtn.disabled = false;
+      invBtn?.classList.remove('hidden');
+      if (msgBox) msgBox.innerHTML = '<div class="chat-msg system">Cargando mensajes...</div>';
+
+      renderFriendsListSection(getCloudState());
+
+      state.chatUnsub = window.BYMONTA_CLOUD.subscribeChatMessages(friendProf.uid, (msgs) => {
+        state.currentChatMessages = msgs;
+        renderFriendChatMessages(msgs);
+      });
+    }
+
+    function renderFriendChatMessages(msgs) {
+      const msgBox = document.getElementById('friend-chat-messages');
+      if (!msgBox) return;
+      const myUid = getCloudState().user?.uid;
+      msgBox.innerHTML = '';
+      if (!msgs.length) {
+        msgBox.innerHTML = '<div class="chat-msg system">Aún no hay mensajes. ¡Saluda o invita a ver anime juntos!</div>';
+        return;
+      }
+
+      msgs.forEach(m => {
+        const isMine = m.senderUid === myUid;
+        const div = document.createElement('div');
+        div.className = `chat-msg ${isMine ? 'mine' : 'theirs'}`;
+        const strong = document.createElement('strong');
+        strong.textContent = `${m.senderName}: `;
+        const span = document.createElement('span');
+        span.textContent = m.text;
+        div.appendChild(strong);
+        div.appendChild(span);
+
+        if (m.inviteRoomId) {
+          const card = document.createElement('div');
+          card.className = 'chat-invite-card';
+          const lbl = document.createElement('span');
+          lbl.textContent = `Sala Watch2Together · ${m.inviteTitle || m.inviteSlug || 'Anime'} (Ep. ${m.inviteEp || 1})`;
+          const joinBtn = document.createElement('button');
+          joinBtn.type = 'button';
+          joinBtn.className = 'btn btn-sm btn-primary';
+          joinBtn.textContent = 'Unirse al reproductor compartido';
+          joinBtn.onclick = () => joinRoomFromInvite(m.inviteRoomId, m.inviteSlug, m.inviteEp || 1);
+          card.appendChild(lbl);
+          card.appendChild(joinBtn);
+          div.appendChild(card);
+        }
+
+        msgBox.appendChild(div);
+      });
+      msgBox.scrollTop = msgBox.scrollHeight;
+    }
+
+    async function sendFriendChatMessage(e) {
+      e.preventDefault();
+      const input = document.getElementById('friend-chat-input');
+      const text = input?.value?.trim() || '';
+      if (!text || !state.activeChatFriend?.uid) return;
+      input.value = '';
+      try {
+        await window.BYMONTA_CLOUD.sendPrivateMessage(state.activeChatFriend.uid, text);
+      } catch (err) {
+        showToast('Solo puedes enviar mensajes a amigos aceptados');
+      }
+    }
+
+    async function inviteCurrentFriendToWatch() {
+      if (!state.activeChatFriend?.uid) return;
+      const roomId = state.roomId || ('bymonta-' + Math.random().toString(36).substring(2, 8));
+      const slug = state.currentSlug || extractAnimeSlug(state.spotlights[0]) || '';
+      const title = state.currentAnime?.title || state.spotlights[0]?.title || 'Anime';
+      const ep = state.currentEpisodeNumber || 1;
+
+      if (!state.roomId) {
+        state.isHost = true;
+        if (slug && state.currentSlug !== slug) {
+          await openAnimeBySlug(slug, ep, true);
+        }
+        await enterSharedRoom(roomId, true, slug, ep);
+      }
+
+      try {
+        await window.BYMONTA_CLOUD.sendPrivateMessage(
+          state.activeChatFriend.uid,
+          `Te invito a ver ${title} (Episodio ${ep}) juntos en mi sala Watch2Together`,
+          { roomId, slug, title, ep }
+        );
+        showToast(`Invitación enviada a @${state.activeChatFriend.username}`);
+      } catch {
+        showToast('No se pudo enviar la invitación al chat');
+      }
+    }
+
+    async function joinRoomFromInvite(roomId, slug, ep) {
+      if (!roomId) return;
+      await enterSharedRoom(roomId, false, slug, ep);
     }
 
     /* =========================================================================
-       9. WATCH2TOGETHER (SINCRONIZACIÓN POR SLUG Y EPISODIO)
+       9. WATCH2TOGETHER (MISMO REPRODUCTOR SINCRONIZADO EN TIEMPO REAL)
        ========================================================================= */
     function startRoomClock() {
       clearInterval(state.clockInterval);
@@ -5944,31 +7204,172 @@
     }
 
     function updateClockUI() {
-      const m = String(Math.floor(state.roomSeconds / 60)).padStart(2, '0');
-      const s = String(state.roomSeconds % 60).padStart(2, '0');
-      document.getElementById('w2g-clock').textContent = `${m}:${s}`;
-      document.getElementById('w2g-play-btn').textContent = state.roomPlaying ? 'Pausar' : 'Reanudar';
+      const clock = document.getElementById('w2g-clock');
+      const playBtn = document.getElementById('w2g-play-btn');
+      if (clock) clock.textContent = formatMMSS(state.roomSeconds);
+      if (playBtn) playBtn.textContent = state.roomPlaying ? 'Pausar' : 'Reanudar';
+    }
+
+    function getCurrentPlaybackSeconds() {
+      const video = document.getElementById('native-video');
+      if (video && !video.classList.contains('hidden')) {
+        return Math.max(0, Math.floor(video.currentTime || 0));
+      }
+      return Math.max(0, Math.floor(state.roomSeconds || 0));
+    }
+
+    function pushW2gPlaybackToCloudAndPeers() {
+      if (!state.roomId) return;
+      const src = getActiveSourceObj();
+      const payload = {
+        type: 'playback',
+        playing: state.roomPlaying,
+        seconds: state.roomSeconds,
+        sender: state.userName
+      };
+      broadcastW2G(payload);
+
+      if (isCloudAuthenticated()) {
+        window.BYMONTA_CLOUD.syncWatchRoomState(state.roomId, {
+          playbackState: state.roomPlaying ? 'playing' : 'paused',
+          positionSeconds: state.roomSeconds,
+          playbackUpdatedAtMs: Date.now(),
+          slug: state.currentSlug,
+          title: state.currentAnime?.title || state.currentSlug,
+          episode: state.currentEpisodeNumber || 1,
+          serverGroup: state.activeServerGroup || 'ES',
+          serverIdx: getActiveServerIndex(),
+          serverLabel: src?.label || '',
+          serverUrl: src?.url || ''
+        }).catch(() => {});
+      }
+    }
+
+    function getActiveServerIndex() {
+      if (state.activeServerGroup === 'AR') return state.activeArSourceIdx;
+      if (state.activeServerGroup === 'HD') return state.activeHdSourceIdx;
+      return state.activeSourceIdx;
     }
 
     function toggleRoomPlayback() {
+      const video = document.getElementById('native-video');
       state.roomPlaying = !state.roomPlaying;
+      if (video && !video.classList.contains('hidden')) {
+        state.isApplyingRemoteSync = true;
+        if (state.roomPlaying) video.play().catch(() => {});
+        else video.pause();
+        state.roomSeconds = Math.floor(video.currentTime || state.roomSeconds || 0);
+        setTimeout(() => { state.isApplyingRemoteSync = false; }, 450);
+      }
       updateClockUI();
-      broadcastW2G({ type: 'playback', playing: state.roomPlaying, seconds: state.roomSeconds, sender: state.userName });
-      appendSystemMsg(`${state.userName} ${state.roomPlaying ? 'reanudó' : 'pausó'} en ${document.getElementById('w2g-clock').textContent}`);
+      pushW2gPlaybackToCloudAndPeers();
+      appendSystemMsg(`${state.userName} ${state.roomPlaying ? 'reanudó' : 'pausó'} en ${formatMMSS(state.roomSeconds)}`);
     }
 
     function seekRoom(delta) {
-      state.roomSeconds = Math.max(0, state.roomSeconds + delta);
+      const video = document.getElementById('native-video');
+      const baseSec = (video && !video.classList.contains('hidden'))
+        ? Math.floor(video.currentTime || 0)
+        : state.roomSeconds;
+      const nextSec = Math.max(0, baseSec + delta);
+      state.roomSeconds = nextSec;
+      if (video && !video.classList.contains('hidden')) {
+        state.isApplyingRemoteSync = true;
+        try { video.currentTime = nextSec; } catch {}
+        setTimeout(() => { state.isApplyingRemoteSync = false; }, 450);
+      }
       updateClockUI();
-      broadcastW2G({ type: 'playback', playing: state.roomPlaying, seconds: state.roomSeconds, sender: state.userName });
-      appendSystemMsg(`${state.userName} saltó a ${document.getElementById('w2g-clock').textContent}`);
+      pushW2gPlaybackToCloudAndPeers();
+      appendSystemMsg(`${state.userName} saltó a ${formatMMSS(nextSec)}`);
+    }
+
+    function computeLiveRoomSeconds(room) {
+      const base = Math.max(0, Math.floor(Number(room?.positionSeconds) || 0));
+      if (!room || room.playbackState !== 'playing') return base;
+      const updated = Number(room.playbackUpdatedAtMs) || 0;
+      if (updated <= 0 || Date.now() <= updated) return base;
+      return Math.max(0, Math.min(86400, base + Math.floor((Date.now() - updated) / 1000)));
+    }
+
+    function applySyncedServerAndPlayback(room) {
+      if (!room) return;
+      state.isApplyingRemoteSync = true;
+      try {
+        const targetGroup = room.serverGroup || 'ES';
+        const targetList = targetGroup === 'AR'
+          ? state.arSources
+          : targetGroup === 'HD'
+            ? state.hdSources
+            : state.sources;
+
+        let targetIdx = typeof room.serverIdx === 'number' ? room.serverIdx : 0;
+        if (room.serverUrl && Array.isArray(targetList)) {
+          const urlIdx = targetList.findIndex(s => s?.url === room.serverUrl);
+          if (urlIdx >= 0) targetIdx = urlIdx;
+        }
+
+        const currentSrc = getActiveSourceObj();
+        const serverChanged =
+          targetGroup !== state.activeServerGroup ||
+          targetIdx !== getActiveServerIndex() ||
+          (room.serverUrl && currentSrc?.url !== room.serverUrl);
+
+        state.roomPlaying = room.playbackState !== 'paused';
+        state.roomSeconds = computeLiveRoomSeconds(room);
+        updateClockUI();
+
+        if (serverChanged && Array.isArray(targetList) && targetList[targetIdx]) {
+          state.activeServerGroup = targetGroup;
+          if (targetGroup === 'AR') state.activeArSourceIdx = targetIdx;
+          else if (targetGroup === 'HD') state.activeHdSourceIdx = targetIdx;
+          else state.activeSourceIdx = targetIdx;
+          renderServersBar();
+          playActiveSource();
+        } else {
+          const video = document.getElementById('native-video');
+          if (video && !video.classList.contains('hidden')) {
+            if (Math.abs((video.currentTime || 0) - state.roomSeconds) > 2.2) {
+              try { video.currentTime = state.roomSeconds; } catch {}
+            }
+            if (state.roomPlaying && video.paused) video.play().catch(() => {});
+            else if (!state.roomPlaying && !video.paused) video.pause();
+          }
+        }
+      } finally {
+        setTimeout(() => { state.isApplyingRemoteSync = false; }, 450);
+      }
+    }
+
+    async function applyRemoteWatchRoom(room) {
+      if (!room) return;
+      const myUid = getCloudState().user?.uid;
+      if (myUid && room.updatedByUid === myUid) return;
+
+      const needAnime = Boolean(room.slug && room.slug !== state.currentSlug);
+      const needEp = Boolean(room.episode && Number(room.episode) !== Number(state.currentEpisodeNumber));
+      if (needAnime || needEp) {
+        state.pendingRemoteRoom = room;
+        state.roomPlaying = room.playbackState !== 'paused';
+        state.roomSeconds = computeLiveRoomSeconds(room);
+        updateClockUI();
+        appendSystemMsg(`${room.updatedByName || 'Tu amigo'} cambió a ${room.title || room.slug} · Ep. ${room.episode}`);
+        if (needAnime) {
+          await openAnimeBySlug(room.slug, room.episode || 1, true);
+        } else {
+          await loadEpisode(room.episode || 1, true);
+        }
+        return;
+      }
+
+      applySyncedServerAndPlayback(room);
     }
 
     function activateRoomUI(roomId) {
       state.roomId = roomId;
-      document.getElementById('w2g-panel').classList.remove('hidden');
-      document.getElementById('w2g-sync-bar').classList.remove('hidden');
-      document.getElementById('w2g-room-code').textContent = `Sala: ${roomId}`;
+      document.getElementById('w2g-panel')?.classList.remove('hidden');
+      document.getElementById('w2g-sync-bar')?.classList.remove('hidden');
+      const codeEl = document.getElementById('w2g-room-code');
+      if (codeEl) codeEl.textContent = `Sala: ${roomId}`;
       state.peersMap[state.userName] = { speaking: false };
       renderRoomUsers();
       startRoomClock();
@@ -5976,6 +7377,7 @@
 
     function renderRoomUsers() {
       const box = document.getElementById('w2g-users');
+      if (!box) return;
       box.innerHTML = '';
       Object.entries(state.peersMap).forEach(([name, info]) => {
         const span = document.createElement('span');
@@ -5986,6 +7388,7 @@
 
     function appendChatMsg(sender, text) {
       const box = document.getElementById('chat-messages');
+      if (!box) return;
       const div = document.createElement('div');
       div.className = 'chat-msg';
       div.innerHTML = `<strong>${escapeHtml(sender)}:</strong> ${escapeHtml(text)}`;
@@ -5995,11 +7398,68 @@
 
     function appendSystemMsg(text) {
       const box = document.getElementById('chat-messages');
+      if (!box) return;
       const div = document.createElement('div');
       div.className = 'chat-msg system';
       div.textContent = text;
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
+    }
+
+    async function subscribeCloudWatchRoom(roomId) {
+      state.w2gUnsub?.();
+      state.w2gUnsub = null;
+      if (!isCloudAuthenticated() || !window.BYMONTA_CLOUD) return;
+
+      const src = getActiveSourceObj();
+      try {
+        const initialRoom = await window.BYMONTA_CLOUD.createOrJoinWatchRoom(roomId, {
+          slug: state.currentSlug,
+          title: state.currentAnime?.title || state.currentSlug,
+          episode: state.currentEpisodeNumber || 1,
+          serverGroup: state.activeServerGroup || 'ES',
+          serverIdx: getActiveServerIndex(),
+          serverLabel: src?.label || '',
+          serverUrl: src?.url || '',
+          positionSeconds: getCurrentPlaybackSeconds(),
+          playbackState: state.roomPlaying ? 'playing' : 'paused'
+        });
+
+        if (!state.isHost && initialRoom && initialRoom.slug) {
+          await applyRemoteWatchRoom(initialRoom);
+        }
+
+        state.w2gUnsub = window.BYMONTA_CLOUD.subscribeWatchRoom(
+          roomId,
+          (room) => { void applyRemoteWatchRoom(room); },
+          (msgs) => {
+            if (!msgs.length) return;
+            const box = document.getElementById('chat-messages');
+            if (!box) return;
+            box.innerHTML = '';
+            msgs.forEach(m => appendChatMsg(m.senderName, m.text));
+          }
+        );
+      } catch (err) {
+        console.warn('Cloud W2G fallback to PeerJS:', err);
+      }
+    }
+
+    async function enterSharedRoom(roomId, asHost = false, initialSlug = '', initialEp = 1) {
+      state.isHost = asHost;
+      activateRoomUI(roomId);
+      initPeer(roomId, asHost);
+      appendSystemMsg(asHost ? `Sala ${roomId} creada. Reproductor sincronizado.` : `Conectando a la sala ${roomId}...`);
+
+      if (initialSlug && initialSlug !== state.currentSlug) {
+        await openAnimeBySlug(initialSlug, initialEp || 1, true);
+      } else if (!state.currentSlug && state.spotlights.length) {
+        await openAnimeBySlug(extractAnimeSlug(state.spotlights[0]), initialEp || 1, true);
+      } else {
+        returnToActiveRoom();
+      }
+
+      await subscribeCloudWatchRoom(roomId);
     }
 
     async function createOrCopyRoom() {
@@ -6008,10 +7468,7 @@
       }
       if (!state.roomId) {
         const id = 'bymonta-' + Math.random().toString(36).substring(2, 8);
-        state.isHost = true;
-        activateRoomUI(id);
-        initPeer(id, true);
-        appendSystemMsg('Sala creada. Comparte el enlace para ver juntos.');
+        await enterSharedRoom(id, true, state.currentSlug, state.currentEpisodeNumber || 1);
       }
 
       const url = new URL(window.location.href);
@@ -6022,8 +7479,8 @@
 
       try {
         await navigator.clipboard.writeText(url.toString());
-        showToast('Enlace de sala copiado al portapapeles');
-      } catch (e) {
+        showToast('Enlace de sala compartida copiado al portapapeles');
+      } catch {
         showToast(`Sala activa: ${state.roomId}`);
       }
     }
@@ -6032,7 +7489,6 @@
       try {
         await ensureExternalScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', () => typeof Peer !== 'undefined');
       } catch {
-        showToast('No se pudo cargar PeerJS para Watch2Together');
         return;
       }
       if (typeof Peer === 'undefined') return;
@@ -6055,13 +7511,17 @@
     function setupDataConnection(conn) {
       conn.on('open', () => {
         state.connections.push(conn);
+        const src = getActiveSourceObj();
         conn.send({
           type: 'join',
           user: state.userName,
           slug: state.currentSlug,
           episode: state.currentEpisodeNumber,
-          seconds: state.roomSeconds,
-          playing: state.roomPlaying
+          seconds: getCurrentPlaybackSeconds(),
+          playing: state.roomPlaying,
+          serverGroup: state.activeServerGroup,
+          serverIdx: getActiveServerIndex(),
+          serverUrl: src?.url || ''
         });
       });
 
@@ -6071,36 +7531,54 @@
           renderRoomUsers();
           appendSystemMsg(`${data.user} se unió a la sala`);
           if (state.isHost) {
+            const src = getActiveSourceObj();
             conn.send({
               type: 'sync-full',
               user: state.userName,
               slug: state.currentSlug,
               episode: state.currentEpisodeNumber,
-              seconds: state.roomSeconds,
-              playing: state.roomPlaying
+              seconds: getCurrentPlaybackSeconds(),
+              playing: state.roomPlaying,
+              serverGroup: state.activeServerGroup,
+              serverIdx: getActiveServerIndex(),
+              serverUrl: src?.url || ''
             });
           }
         } else if (data.type === 'sync-full') {
           state.peersMap[data.user] = { speaking: false };
           renderRoomUsers();
-          state.roomSeconds = data.seconds || 0;
-          state.roomPlaying = data.playing !== false;
-          updateClockUI();
-          if (data.slug && data.slug !== state.currentSlug) {
-            await openAnimeBySlug(data.slug, data.episode || 1, true);
-          }
+          await applyRemoteWatchRoom({
+            slug: data.slug,
+            episode: data.episode || 1,
+            serverGroup: data.serverGroup || 'ES',
+            serverIdx: data.serverIdx ?? 0,
+            serverUrl: data.serverUrl || '',
+            playbackState: data.playing !== false ? 'playing' : 'paused',
+            positionSeconds: data.seconds || 0,
+            playbackUpdatedAtMs: Date.now(),
+            updatedByName: data.user
+          });
         } else if (data.type === 'state-change') {
-          if (data.slug && data.slug !== state.currentSlug) {
-            await openAnimeBySlug(data.slug, data.episode || 1, true);
-          } else if (data.episode !== state.currentEpisodeNumber) {
-            await loadEpisode(data.episode, true);
-          }
-          appendSystemMsg(`${data.sender} cambió al Episodio ${data.episode}`);
+          await applyRemoteWatchRoom({
+            slug: data.slug,
+            episode: data.episode || 1,
+            serverGroup: data.serverGroup || 'ES',
+            serverIdx: data.serverIdx ?? 0,
+            serverUrl: data.serverUrl || '',
+            playbackState: data.playing !== false ? 'playing' : 'paused',
+            positionSeconds: data.seconds ?? state.roomSeconds,
+            playbackUpdatedAtMs: Date.now(),
+            updatedByName: data.sender
+          });
         } else if (data.type === 'playback') {
-          state.roomPlaying = data.playing;
-          state.roomSeconds = data.seconds;
-          updateClockUI();
-          appendSystemMsg(`${data.sender} ${data.playing ? 'reanudó' : 'pausó'}`);
+          applySyncedServerAndPlayback({
+            serverGroup: state.activeServerGroup,
+            serverIdx: getActiveServerIndex(),
+            playbackState: data.playing ? 'playing' : 'paused',
+            positionSeconds: data.seconds || 0,
+            playbackUpdatedAtMs: Date.now()
+          });
+          appendSystemMsg(`${data.sender} ${data.playing ? 'reanudó' : 'pausó'} en ${formatMMSS(data.seconds || 0)}`);
         } else if (data.type === 'chat') {
           appendChatMsg(data.sender, data.text);
         }
@@ -6116,22 +7594,51 @@
     }
 
     function broadcastRoomState() {
-      if (!state.roomId) return;
+      if (!state.roomId || state.isApplyingRemoteSync) return;
+      const src = getActiveSourceObj();
+      const sec = getCurrentPlaybackSeconds();
       broadcastW2G({
         type: 'state-change',
         sender: state.userName,
         slug: state.currentSlug,
-        episode: state.currentEpisodeNumber
+        episode: state.currentEpisodeNumber,
+        serverGroup: state.activeServerGroup,
+        serverIdx: getActiveServerIndex(),
+        serverUrl: src?.url || '',
+        seconds: sec,
+        playing: state.roomPlaying
       });
+      if (isCloudAuthenticated()) {
+        window.BYMONTA_CLOUD.syncWatchRoomState(state.roomId, {
+          slug: state.currentSlug,
+          title: state.currentAnime?.title || state.currentSlug,
+          episode: state.currentEpisodeNumber || 1,
+          serverGroup: state.activeServerGroup || 'ES',
+          serverIdx: getActiveServerIndex(),
+          serverLabel: src?.label || '',
+          serverUrl: src?.url || '',
+          positionSeconds: sec,
+          playbackState: state.roomPlaying ? 'playing' : 'paused',
+          playbackUpdatedAtMs: Date.now()
+        }).catch(() => {});
+      }
     }
 
-    function sendChatMessage(e) {
+    async function sendChatMessage(e) {
       e.preventDefault();
       const input = document.getElementById('chat-input');
       const text = input.value.trim();
       if (!text) return;
       input.value = '';
-      appendChatMsg(state.userName, text);
+      if (isCloudAuthenticated() && state.roomId && window.BYMONTA_CLOUD) {
+        try {
+          await window.BYMONTA_CLOUD.sendWatchRoomMessage(state.roomId, text);
+        } catch {
+          appendChatMsg(state.userName, text);
+        }
+      } else {
+        appendChatMsg(state.userName, text);
+      }
       broadcastW2G({ type: 'chat', sender: state.userName, text });
     }
 
@@ -6150,7 +7657,7 @@
               state.peer.call(conn.peer, state.localStream);
             }
           });
-        } catch (err) {
+        } catch {
           showToast('No se pudo acceder al micrófono');
         }
       } else {
@@ -6165,13 +7672,15 @@
     }
 
     function leaveRoom() {
+      state.w2gUnsub?.();
+      state.w2gUnsub = null;
       state.peer?.destroy();
       state.peer = null;
       state.roomId = null;
       state.connections = [];
       clearInterval(state.clockInterval);
-      document.getElementById('w2g-panel').classList.add('hidden');
-      document.getElementById('w2g-sync-bar').classList.add('hidden');
+      document.getElementById('w2g-panel')?.classList.add('hidden');
+      document.getElementById('w2g-sync-bar')?.classList.add('hidden');
       const url = new URL(window.location.href);
       url.searchParams.delete('room');
       window.history.replaceState({}, '', url.toString());
@@ -6185,20 +7694,35 @@
       renderFavorites();
       renderContinueWatching();
       updateFavoriteButtonUI();
+      if (state.roomId && ev.detail?.user && !state.w2gUnsub) {
+        void subscribeCloudWatchRoom(state.roomId);
+      }
     });
 
+    window.addEventListener('bymonta:net-ready', hydrateProviderNet);
+
     async function bootApp() {
+      if (!hydrateProviderNet()) {
+        await new Promise((resolve) => {
+          const onReady = () => { hydrateProviderNet(); resolve(); };
+          window.addEventListener('bymonta:net-ready', onReady, { once: true });
+          setTimeout(() => { hydrateProviderNet(); resolve(); }, 1500);
+        });
+      }
       initFiltersUI();
       updateFilterSummary();
+      bindVideoListenersOnce();
       syncAuthUI();
       renderFavorites();
       renderContinueWatching();
 
-      // Hidratación instantánea desde caché SWR (<10ms) mientras se refresca en segundo plano
+      const cachedSpotlight = readSwr(CONFIG.cacheKeys.spotlight);
       const cachedLatest = readSwr(CONFIG.cacheKeys.latest);
       const cachedPopular = readSwr(CONFIG.cacheKeys.popular);
+      const hasSpotlightCache = Array.isArray(cachedSpotlight) && cachedSpotlight.length > 0;
       const hasLatestCache = Array.isArray(cachedLatest) && cachedLatest.length > 0;
       const hasPopularCache = Boolean(cachedPopular && Array.isArray(cachedPopular.media) && cachedPopular.media.length > 0);
+      if (hasSpotlightCache) applySpotlightData(cachedSpotlight);
       if (hasLatestCache) applyLatestEpisodesData(cachedLatest);
       if (hasPopularCache) applyPopularCatalogData(cachedPopular);
 
@@ -6212,6 +7736,9 @@
         activateRoomUI(room);
         initPeer(room, false);
         appendSystemMsg(`Conectando a la sala ${room}...`);
+        if (isCloudAuthenticated()) {
+          void subscribeCloudWatchRoom(room);
+        }
       }
 
       const resolveTabFromHash = () => {
@@ -6220,6 +7747,7 @@
         if (h === 'calendario' || h === 'horario' || h === 'schedule') return 'schedule';
         if (h === 'explorar' || h === 'explore') return 'explore';
         if (h === 'watch2together' || h === 'w2g') return 'w2g';
+        if (h === 'amigos' || h === 'perfil' || h === 'social') return 'social';
         return 'home';
       };
 
@@ -6232,6 +7760,7 @@
       if (slug) {
         await Promise.all([
           openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true),
+          loadNewReleasesSpotlight({ silent: hasSpotlightCache }),
           loadLatestEpisodes({ silent: hasLatestCache }),
           loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
         ]);
@@ -6241,6 +7770,7 @@
           switchTab(initialTab, { skipHash: true });
         }
         await Promise.all([
+          loadNewReleasesSpotlight({ silent: hasSpotlightCache }),
           loadLatestEpisodes({ silent: hasLatestCache }),
           loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
         ]);

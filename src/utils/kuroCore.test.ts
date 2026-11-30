@@ -461,6 +461,73 @@ test('parseShahiidSeasonUrls & parseMonosChinosEpisodeServers decode season link
   assert.equal(servers[1].url, 'https://ok.ru/videoembed/6169605638687');
 });
 
+import {
+  parseOkAnimeEpisodeNumbers,
+  parseBlkomEpisodeNumbers,
+  mergeAnimeEpisodeLists,
+} from './kuroCore';
+
+test('parseOkAnimeEpisodeNumbers & parseBlkomEpisodeNumbers ignore sidebar shows and merge new episodes', () => {
+  const okHtml = `
+    <a href="https://ww3.okanime.xyz/episode/kanata-kara-episode-9">Sidebar</a>
+    <a href="https://ww3.okanime.xyz/episode/ao-ashi-season-2-episode-8">Ep 8</a>
+    <a href="https://ww3.okanime.xyz/episode/ao-ashi-season-2-episode-9">Ep 9</a>
+  `;
+  assert.deepEqual(parseOkAnimeEpisodeNumbers(okHtml, 'ao-ashi-season-2'), [8, 9]);
+
+  const blkHtml = `
+    <a href="https://animeblkom.net/watch/enen-no-shouboutai-ni-no-shou/23">Sidebar 23</a>
+    <a href="https://animeblkom.net/watch/ao-ashi-season-2/7">7</a>
+    <a href="https://animeblkom.net/watch/ao-ashi-season-2/9">9</a>
+  `;
+  assert.deepEqual(parseBlkomEpisodeNumbers(blkHtml, 'ao-ashi-season-2'), [7, 9]);
+
+  const merged = mergeAnimeEpisodeLists([{ number: 7 }, { number: 8 }], [8, 9]);
+  assert.deepEqual(
+    merged.map((e) => e.number),
+    [7, 8, 9]
+  );
+  assert.equal((merged[2] as { externalOnly?: boolean }).externalOnly, true);
+});
+
+import {
+  sanitizeHttpUrl,
+  formatTimeMMSS,
+  computeSyncedRoomSeconds,
+} from './kuroCore';
+
+test('sanitizeHttpUrl accepts http/https and rejects javascript/data injection vectors', () => {
+  assert.equal(sanitizeHttpUrl('https://cdn.example.com/v.mp4'), 'https://cdn.example.com/v.mp4');
+  assert.equal(sanitizeHttpUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(sanitizeHttpUrl('blob:https://app.example/123', true), 'blob:https://app.example/123');
+  assert.equal(sanitizeHttpUrl('blob:https://app.example/123', false), '');
+});
+
+test('formatTimeMMSS and computeSyncedRoomSeconds track exact synced playback time', () => {
+  assert.equal(formatTimeMMSS(0), '00:00');
+  assert.equal(formatTimeMMSS(305), '05:05');
+  assert.equal(formatTimeMMSS(3665), '01:01:05');
+
+  assert.equal(
+    computeSyncedRoomSeconds(
+      { playbackState: 'paused', positionSeconds: 300, playbackUpdatedAtMs: 1000 },
+      11000
+    ),
+    300
+  );
+  assert.equal(
+    computeSyncedRoomSeconds(
+      { playbackState: 'playing', positionSeconds: 300, playbackUpdatedAtMs: 1000 },
+      11000
+    ),
+    310
+  );
+  assert.equal(resolveRouteTab('#amigos'), 'social');
+  assert.equal(resolveRouteTab('#perfil'), 'social');
+});
+
+
 
 
 

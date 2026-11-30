@@ -376,7 +376,7 @@ export function preferCoverOverThumbnail(url: string | null | undefined): string
   return url.replace('/thumbnails/', '/covers/');
 }
 
-export type AppTab = 'home' | 'latest' | 'schedule' | 'explore' | 'w2g' | 'search';
+export type AppTab = 'home' | 'latest' | 'schedule' | 'explore' | 'w2g' | 'social' | 'search';
 
 export function resolveRouteTab(hash: string | null | undefined): AppTab {
   const clean = (hash || '').trim().toLowerCase().replace(/^#/, '');
@@ -384,8 +384,56 @@ export function resolveRouteTab(hash: string | null | undefined): AppTab {
   if (clean === 'calendario' || clean === 'horario' || clean === 'schedule') return 'schedule';
   if (clean === 'explorar' || clean === 'explore') return 'explore';
   if (clean === 'watch2together' || clean === 'w2g') return 'w2g';
+  if (clean === 'amigos' || clean === 'perfil' || clean === 'social') return 'social';
   if (clean === 'buscar' || clean === 'search') return 'search';
   return 'home';
+}
+
+export function sanitizeHttpUrl(rawUrl: unknown, allowBlob = false): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  if (allowBlob && trimmed.startsWith('blob:')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function formatTimeMMSS(totalSeconds: number | null | undefined): string {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+export function computeSyncedRoomSeconds(
+  room: {
+    playbackState?: string;
+    positionSeconds?: number;
+    playbackUpdatedAtMs?: number;
+  } | null | undefined,
+  nowMs = Date.now()
+): number {
+  const base = Math.max(0, Math.floor(Number(room?.positionSeconds) || 0));
+  if (!room || room.playbackState !== 'playing') {
+    return Math.min(86400, base);
+  }
+  const updatedAt = Number(room.playbackUpdatedAtMs) || 0;
+  if (updatedAt <= 0 || nowMs <= updatedAt) {
+    return Math.min(86400, base);
+  }
+  const elapsedSec = Math.floor((nowMs - updatedAt) / 1000);
+  return Math.max(0, Math.min(86400, base + elapsedSec));
 }
 
 export interface AiringScheduleEntry {
@@ -988,6 +1036,61 @@ export function parseShahiidEpisodeServers(html: string): ArabicServerSource[] {
   }
   return out;
 }
+
+function escapeRegexChars(str: string): string {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function parseOkAnimeEpisodeNumbers(html: string, animeSlug: string): number[] {
+  const cleanSlug = String(animeSlug || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return [];
+  const escaped = escapeRegexChars(cleanSlug);
+  const re = new RegExp(`/episode/${escaped}-episode-(\\d+)(?:["'/?#\\s]|$)`, 'gi');
+  const set = new Set<number>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n > 0 && n < 5000) set.add(n);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+export function parseBlkomEpisodeNumbers(html: string, animeSlug: string): number[] {
+  const cleanSlug = String(animeSlug || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return [];
+  const escaped = escapeRegexChars(cleanSlug);
+  const re = new RegExp(`/watch/${escaped}/(\\d+)(?:["'/?#\\s]|$)`, 'gi');
+  const set = new Set<number>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(html || ''))) !== null) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n > 0 && n < 5000) set.add(n);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+export function mergeAnimeEpisodeLists<T extends { number: number }>(
+  existing: T[] | null | undefined,
+  extraNumbers: number[] | null | undefined
+): Array<T | { number: number; externalOnly: true }> {
+  const byNum = new Map<number, T | { number: number; externalOnly: true }>();
+  for (const ep of Array.isArray(existing) ? existing : []) {
+    const n = Number(ep?.number);
+    if (Number.isFinite(n) && n > 0 && !byNum.has(n)) {
+      byNum.set(n, ep);
+    }
+  }
+  for (const raw of Array.isArray(extraNumbers) ? extraNumbers : []) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0 && !byNum.has(n)) {
+      byNum.set(n, { number: n, externalOnly: true });
+    }
+  }
+  return [...byNum.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, val]) => val);
+}
+
 
 
 

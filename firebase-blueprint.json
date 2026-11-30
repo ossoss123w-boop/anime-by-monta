@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Perfil de cuenta de usuario en BY_MONTA sin PII sensible expuesta.",
+      "description": "Perfil privado del usuario autenticado en BY_MONTA.",
       "type": "object",
       "properties": {
         "uid": {
@@ -11,6 +11,20 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario visible (@usuario).",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Nombre de usuario en minúsculas para búsqueda.",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.\\-]+$"
         },
         "displayName": {
           "type": "string",
@@ -23,6 +37,11 @@
           "description": "URL del avatar de perfil.",
           "maxLength": 600
         },
+        "bio": {
+          "type": "string",
+          "description": "Biografía corta del perfil.",
+          "maxLength": 240
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -34,115 +53,344 @@
           "description": "Fecha de última actualización establecida por el servidor."
         }
       },
-      "required": ["uid", "displayName", "photoUrl", "createdAt", "updatedAt"]
+      "required": ["uid", "username", "usernameLower", "displayName", "photoUrl", "bio", "createdAt", "updatedAt"]
     },
-    "FavoriteAnime": {
-      "title": "FavoriteAnime",
-      "description": "Anime marcado como favorito/preferido por un usuario.",
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Perfil público sin PII para buscar usuarios y agregar amigos.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Propietario del registro.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "usernameLower", "displayName", "photoUrl", "bio", "createdAt", "updatedAt"]
+    },
+    "FavoriteAnime": {
+      "title": "FavoriteAnime",
+      "description": "Anime marcado como favorito/me gusta por un usuario.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "slug": {
           "type": "string",
-          "description": "Slug canónico del anime en AnimeAV1.",
           "minLength": 1,
           "maxLength": 200
         },
         "title": {
           "type": "string",
-          "description": "Título del anime.",
           "minLength": 1,
           "maxLength": 300
         },
         "cover": {
           "type": "string",
-          "description": "URL de portada del anime.",
           "maxLength": 600
         },
         "type": {
           "type": "string",
-          "description": "Tipo de anime (TV Anime, Película, etc.).",
           "minLength": 1,
           "maxLength": 60
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Fecha de creación establecida por el servidor."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Fecha de última actualización establecida por el servidor."
+          "format": "date-time"
         }
       },
       "required": ["uid", "slug", "title", "cover", "type", "createdAt", "updatedAt"]
     },
     "HistoryEntry": {
       "title": "HistoryEntry",
-      "description": "Registro de historial de visualización y último episodio visto.",
+      "description": "Registro de historial con episodio y minuto/segundo exacto.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Propietario del registro.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "slug": {
           "type": "string",
-          "description": "Slug canónico del anime en AnimeAV1.",
           "minLength": 1,
           "maxLength": 200
         },
         "title": {
           "type": "string",
-          "description": "Título del anime.",
           "minLength": 1,
           "maxLength": 300
         },
         "cover": {
           "type": "string",
-          "description": "URL de portada del anime.",
           "maxLength": 600
         },
         "episode": {
-          "type": "integer",
-          "description": "Número del último episodio visto."
+          "type": "integer"
+        },
+        "positionSeconds": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Fecha de creación establecida por el servidor."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Fecha de última actualización establecida por el servidor."
+          "format": "date-time"
         }
       },
-      "required": ["uid", "slug", "title", "cover", "episode", "createdAt", "updatedAt"]
+      "required": ["uid", "slug", "title", "cover", "episode", "positionSeconds", "durationSeconds", "createdAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Solicitud de amistad / vínculo entre dos usuarios (ID determinístico minUid_maxUid).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fromUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "fromPhoto": { "type": "string", "maxLength": 600 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "toUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "toPhoto": { "type": "string", "maxLength": 600 },
+        "participants": {
+          "type": "array",
+          "description": "Par de UIDs participantes."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "toUid", "fromName", "fromUsername", "fromPhoto", "toName", "toUsername", "toPhoto", "participants", "status", "createdAt", "updatedAt"]
+    },
+    "PrivateChat": {
+      "title": "PrivateChat",
+      "description": "Hilo de chat privado entre dos amigos aceptados.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array"
+        },
+        "lastMessageText": { "type": "string", "maxLength": 600 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "lastMessageText", "lastSenderUid", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Mensaje dentro de un chat privado entre amigos.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "inviteRoomId": { "type": "string", "maxLength": 128 },
+        "inviteSlug": { "type": "string", "maxLength": 200 },
+        "inviteTitle": { "type": "string", "maxLength": 300 },
+        "inviteEp": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderUid", "senderName", "text", "inviteRoomId", "inviteSlug", "inviteTitle", "inviteEp", "createdAt"]
+    },
+    "WatchRoom": {
+      "title": "WatchRoom",
+      "description": "Sala sincronizada de Watch2Together con estado de reproducción compartido.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 300 },
+        "episode": { "type": "integer" },
+        "serverGroup": { "type": "string", "enum": ["ES", "AR", "HD"] },
+        "serverIdx": { "type": "integer" },
+        "serverLabel": { "type": "string", "maxLength": 160 },
+        "serverUrl": { "type": "string", "maxLength": 1200 },
+        "playbackState": { "type": "string", "enum": ["playing", "paused"] },
+        "positionSeconds": { "type": "integer" },
+        "playbackUpdatedAtMs": { "type": "integer" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId", "hostUid", "hostName", "slug", "title", "episode",
+        "serverGroup", "serverIdx", "serverLabel", "serverUrl",
+        "playbackState", "positionSeconds", "playbackUpdatedAtMs",
+        "updatedByUid", "updatedByName", "memberUids", "createdAt", "updatedAt"
+      ]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Mensaje dentro del chat en vivo de una sala Watch2Together.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderUid", "senderName", "text", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Perfil del usuario autenticado (documento padre para Master Gate)."
+      "description": "Perfil privado del usuario autenticado (documento padre para Master Gate)."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Perfil público sin PII para búsqueda de usuarios y amistad."
     },
     "/users/{userId}/favorites/{favId}": {
       "schema": { "$ref": "#/entities/FavoriteAnime" },
-      "description": "Subcolección privada de animes favoritos del usuario."
+      "description": "Subcolección privada de animes favoritos/me gusta del usuario."
     },
     "/users/{userId}/history/{historyId}": {
       "schema": { "$ref": "#/entities/HistoryEntry" },
-      "description": "Subcolección privada del historial de episodios vistos del usuario."
+      "description": "Subcolección privada de episodios y minuto exacto."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Solicitudes de amistad y amistades aceptadas."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/PrivateChat" },
+      "description": "Hilo de conversación privada entre amigos aceptados."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Mensajes en tiempo real entre amigos aceptados."
+    },
+    "/watchRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/WatchRoom" },
+      "description": "Salas Watch2Together sincronizadas en tiempo real."
+    },
+    "/watchRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Chat en vivo de una sala Watch2Together."
     }
   }
 }
