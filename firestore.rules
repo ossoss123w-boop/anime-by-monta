@@ -254,7 +254,7 @@ service cloud.firestore {
 
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isSignedIn() && request.query.limit <= 20 && existing().usernameLower is string && existing().usernameLower >= '';
+      allow list: if isSignedIn() && request.query.limit <= 20;
       allow create: if isValidId(userId) && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().createdAt == request.time
@@ -275,7 +275,7 @@ service cloud.firestore {
     }
 
     match /friendRequests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(requestId) && isSignedIn() && (resource == null || request.auth.uid in existing().participants);
       allow list: if isSignedIn() && request.auth.uid in existing().participants;
       allow create: if isValidId(requestId) && isSignedIn()
         && isValidFriendRequest(incoming(), requestId)
@@ -310,7 +310,7 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isValidId(chatId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(chatId) && isSignedIn() && (resource == null || request.auth.uid in existing().participants);
       allow list: if isSignedIn() && request.auth.uid in existing().participants;
       allow create: if isValidId(chatId) && isSignedIn()
         && isValidPrivateChat(incoming(), chatId)

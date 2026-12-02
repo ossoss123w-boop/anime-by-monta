@@ -11,7 +11,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://*.firebaseapp.com; frame-src 'self' https: http:; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob:; connect-src 'self' https: wss: ws: blob:;" />
   <meta name="referrer" content="no-referrer" />
-  <link rel="icon" type="image/png" href="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png" />
+  <link rel="icon" type="image/png" href="/assets/bymonta-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
@@ -121,12 +121,11 @@
     }
 
     .brand-logo {
-      width: 38px;
-      height: 38px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 1.5px solid var(--border-strong);
-      background: #0b0c12;
+      width: 42px;
+      height: 42px;
+      object-fit: contain;
+      background: transparent;
+      filter: drop-shadow(0 2px 8px rgba(155, 135, 255, 0.35));
       flex-shrink: 0;
     }
 
@@ -1759,6 +1758,192 @@
       gap: 0.4rem;
     }
 
+    /* INTRO SPLASH CINEMA OVERLAY */
+    .intro-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 68% 54% at 50% 42%, rgba(168, 30, 62, 0.32), transparent 68%),
+        radial-gradient(ellipse 58% 48% at 78% 82%, rgba(124, 92, 255, 0.24), transparent 70%),
+        radial-gradient(ellipse 50% 45% at 18% 20%, rgba(190, 24, 93, 0.16), transparent 68%),
+        #06070c;
+      opacity: 1;
+      transform: scale(1);
+      transition: opacity 0.55s var(--ease-out), transform 0.6s var(--ease-out), filter 0.55s var(--ease-out);
+      cursor: pointer;
+    }
+
+    .intro-splash::before {
+      content: "";
+      position: absolute;
+      inset: -15%;
+      background: radial-gradient(circle at 50% 48%, rgba(225, 29, 72, 0.18), rgba(124, 92, 255, 0.08) 42%, transparent 66%);
+      animation: introAuraPulse 2.4s var(--ease-out) forwards;
+      pointer-events: none;
+    }
+
+    .intro-splash.is-exiting {
+      opacity: 0;
+      transform: scale(1.035);
+      filter: blur(4px);
+      pointer-events: none;
+    }
+
+    .intro-particles {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .intro-particle {
+      position: absolute;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: rgba(255, 224, 232, 0.78);
+      box-shadow: 0 0 8px rgba(244, 63, 94, 0.65);
+      opacity: 0;
+      animation: introParticleFloat var(--dur, 2.8s) linear var(--delay, 0s) infinite;
+    }
+
+    .intro-center {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.05rem;
+      padding: 1.5rem;
+      text-align: center;
+    }
+
+    .intro-logo-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      animation: introLogoPop 0.68s var(--ease-out) both;
+    }
+
+    .intro-logo-wrap::after {
+      content: "";
+      position: absolute;
+      width: 150px;
+      height: 150px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(244, 63, 94, 0.34) 0%, rgba(155, 135, 255, 0.22) 45%, transparent 72%);
+      filter: blur(18px);
+      z-index: -1;
+      animation: introGlowBreathe 2.1s ease-in-out infinite alternate;
+    }
+
+    .intro-logo-img {
+      width: clamp(132px, 18vw, 176px);
+      height: auto;
+      display: block;
+      background: transparent;
+      object-fit: contain;
+      filter: drop-shadow(0 0 18px rgba(255, 255, 255, 0.28)) drop-shadow(0 10px 26px rgba(225, 29, 72, 0.4));
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .intro-wordmark-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.55rem clamp(2.6rem, 8vw, 5.5rem);
+      animation: introBarReveal 0.72s var(--ease-out) 0.12s both;
+    }
+
+    .intro-wordmark-bar {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(225, 29, 72, 0.26) 24%,
+        rgba(244, 63, 94, 0.42) 50%,
+        rgba(155, 135, 255, 0.28) 76%,
+        transparent 100%
+      );
+      filter: blur(8px);
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .intro-wordmark-bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(105deg, transparent 25%, rgba(255, 255, 255, 0.38) 50%, transparent 75%);
+      transform: translateX(-110%);
+      animation: introSweep 1.35s var(--ease-out) 0.25s forwards;
+    }
+
+    .intro-title {
+      position: relative;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(1.85rem, 4.4vw, 3.1rem);
+      line-height: 1.05;
+      letter-spacing: 0.26em;
+      text-indent: 0.26em;
+      color: #f8fafc;
+      text-shadow:
+        0 0 22px rgba(255, 255, 255, 0.32),
+        0 0 34px rgba(244, 63, 94, 0.55);
+      white-space: nowrap;
+      animation: introTitleSettle 0.85s var(--ease-out) 0.14s both;
+    }
+
+    @keyframes introAuraPulse {
+      0% { opacity: 0; transform: scale(0.76); }
+      35% { opacity: 1; transform: scale(1.03); }
+      100% { opacity: 0.88; transform: scale(1.1); }
+    }
+
+    @keyframes introLogoPop {
+      0% { opacity: 0; transform: scale(0.72) translateY(14px); filter: blur(6px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+    }
+
+    @keyframes introGlowBreathe {
+      0% { opacity: 0.65; transform: scale(0.95); }
+      100% { opacity: 1; transform: scale(1.12); }
+    }
+
+    @keyframes introBarReveal {
+      0% { opacity: 0; transform: scaleX(0.45); }
+      100% { opacity: 1; transform: scaleX(1); }
+    }
+
+    @keyframes introTitleSettle {
+      0% { opacity: 0; letter-spacing: 0.44em; transform: scale(0.92); }
+      100% { opacity: 1; letter-spacing: 0.26em; transform: scale(1); }
+    }
+
+    @keyframes introSweep {
+      0% { transform: translateX(-110%); opacity: 0.85; }
+      100% { transform: translateX(110%); opacity: 0; }
+    }
+
+    @keyframes introParticleFloat {
+      0% { opacity: 0; transform: translateY(18px) scale(0.6); }
+      25% { opacity: 0.65; }
+      80% { opacity: 0.35; }
+      100% { opacity: 0; transform: translateY(-75px) scale(1.15); }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
@@ -1768,11 +1953,69 @@
   </style>
 </head>
 <body>
+  <div id="intro-splash" class="intro-splash" role="presentation" aria-label="Bienvenida a BY_MONTA">
+    <div class="intro-particles" aria-hidden="true">
+      <span class="intro-particle" style="left:14%;top:72%;--dur:2.7s;--delay:0s;"></span>
+      <span class="intro-particle" style="left:23%;top:38%;--dur:3.1s;--delay:0.2s;"></span>
+      <span class="intro-particle" style="left:31%;top:80%;--dur:2.5s;--delay:0.1s;"></span>
+      <span class="intro-particle" style="left:41%;top:28%;--dur:3.2s;--delay:0.35s;"></span>
+      <span class="intro-particle" style="left:49%;top:76%;--dur:2.6s;--delay:0.15s;"></span>
+      <span class="intro-particle" style="left:58%;top:22%;--dur:2.9s;--delay:0.4s;"></span>
+      <span class="intro-particle" style="left:67%;top:78%;--dur:2.4s;--delay:0.05s;"></span>
+      <span class="intro-particle" style="left:75%;top:34%;--dur:3.0s;--delay:0.25s;"></span>
+      <span class="intro-particle" style="left:84%;top:66%;--dur:2.8s;--delay:0.12s;"></span>
+      <span class="intro-particle" style="left:19%;top:56%;--dur:2.9s;--delay:0.45s;"></span>
+      <span class="intro-particle" style="left:63%;top:58%;--dur:2.6s;--delay:0.3s;"></span>
+      <span class="intro-particle" style="left:88%;top:42%;--dur:3.1s;--delay:0.2s;"></span>
+    </div>
+    <div class="intro-center">
+      <div class="intro-logo-wrap">
+        <img src="/assets/bymonta-logo.png" alt="Logo BY_MONTA" class="intro-logo-img" />
+      </div>
+      <div class="intro-wordmark-wrap">
+        <div class="intro-wordmark-bar" aria-hidden="true"></div>
+        <span class="intro-title">BY_MONTA</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function initIntroSplash() {
+      const el = document.getElementById('intro-splash');
+      if (!el) return;
+      const params = new URLSearchParams(window.location.search);
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (params.has('autostart')) {
+        el.classList.add('hidden');
+        el.setAttribute('aria-hidden', 'true');
+        return;
+      }
+      let closed = false;
+      const dismiss = () => {
+        if (closed) return;
+        closed = true;
+        el.classList.add('is-exiting');
+        el.setAttribute('aria-hidden', 'true');
+        setTimeout(() => {
+          el.classList.add('hidden');
+        }, reduceMotion ? 60 : 580);
+      };
+      el.addEventListener('click', dismiss, { once: true });
+      window.addEventListener('keydown', (ev) => {
+        if (!closed && (ev.key === 'Escape' || ev.key === 'Enter' || ev.key === ' ')) {
+          dismiss();
+        }
+      }, { once: true });
+      requestAnimationFrame(() => {
+        setTimeout(dismiss, reduceMotion ? 220 : 2550);
+      });
+    })();
+  </script>
+
   <header>
     <div class="nav-inner">
       <a href="#inicio" class="brand" onclick="switchTab('home'); return false;" aria-label="BY_MONTA Inicio">
         <img
-          src="/assets/aistudio/png-transparent-agar-io-bleach-anime-logo-manga-bleach-thumbnail_c63bf2f2.png"
+          src="/assets/bymonta-logo.png"
           alt="Logo BY_MONTA"
           class="brand-logo"
         />
@@ -6387,7 +6630,8 @@
           const parsed = JSON.parse(raw);
           if (parsed?.error) {
             if (String(parsed.error).toLowerCase().includes('permission')) {
-              return 'Sin permisos en Firestore o sesión pendiente de refrescar. Recarga la página o verifica tu correo.';
+              const ctx = parsed.path ? ` (${parsed.operationType || 'op'} ${parsed.path})` : '';
+              return `Sin permisos en Firestore${ctx}. Recarga la página o verifica tu correo.`;
             }
             return String(parsed.error);
           }
@@ -6811,6 +7055,10 @@
       renderFriendRequestsSection(snap);
       renderFriendsListSection(snap);
       renderUserSearchResults(snap);
+      if (!state.socialAutoLoaded && !state.socialSearchResults.length) {
+        state.socialAutoLoaded = true;
+        void loadDefaultUsersIfEmpty();
+      }
     }
 
     async function saveMyProfileForm(e) {

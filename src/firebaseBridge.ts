@@ -715,12 +715,12 @@ async function searchUsersByUsername(rawQuery: string): Promise<CloudUserProfile
           where('usernameLower', '<=', `${qStr}\uf8ff`),
           limit(20)
         )
-      : query(colRef, where('usernameLower', '>=', ''), limit(20));
+      : query(colRef, limit(20));
 
     let list = (await getDocs(qRef)).docs.map(mapDoc).filter((p) => p.uid !== user.uid);
 
     if (qStr && list.length === 0) {
-      const broadSnap = await getDocs(query(colRef, where('usernameLower', '>=', ''), limit(20)));
+      const broadSnap = await getDocs(query(colRef, limit(20)));
       list = broadSnap.docs
         .map(mapDoc)
         .filter(
@@ -840,6 +840,10 @@ async function ensureFriendChatDoc(friendUid: string): Promise<string> {
   const chatRef = doc(db, 'chats', chatId);
   const path = `chats/${chatId}`;
   try {
+    const existingSnap = await getDoc(chatRef).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      return chatId;
+    }
     await setDoc(chatRef, {
       id: chatId,
       participants: [user.uid, friendUid].sort(),
@@ -850,7 +854,6 @@ async function ensureFriendChatDoc(friendUid: string): Promise<string> {
     });
     return chatId;
   } catch (error) {
-    // Si ya existía en servidor por race condition de los dos amigos, re-confirmamos sin abortar si existe
     const found = cloudState.chats.find((c) => c.id === chatId);
     if (found) return chatId;
     handleFirestoreError(error, OperationType.CREATE, path);
