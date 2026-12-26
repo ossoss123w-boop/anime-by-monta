@@ -32,6 +32,12 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  generateVipCodeCandidate,
+  getTodayKey,
+  normalizeVipCode,
+  sha256CodeDigest,
+} from './utils/membershipCore';
 
 export enum OperationType {
   CREATE = 'create',
@@ -152,6 +158,25 @@ export interface CloudRoomMessage {
   createdAtMs: number;
 }
 
+export interface CloudEntitlementState {
+  plan: 'free' | 'premium' | 'owner';
+  codeHash: string;
+  dailyDate: string;
+  dailyCount: number;
+  roomsCreatedToday: number;
+  unlockedAtMs: number;
+}
+
+export interface CloudOwnerCodeNote {
+  codeHash: string;
+  code: string;
+  label: string;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  updatedAtMs: number;
+}
+
 export interface CloudSnapshotState {
   ready: boolean;
   user: {
@@ -172,6 +197,8 @@ export interface CloudSnapshotState {
   history: CloudHistoryItem[];
   friendRequests: CloudFriendRequest[];
   chats: CloudPrivateChat[];
+  entitlement: CloudEntitlementState | null;
+  ownerCodes: CloudOwnerCodeNote[];
 }
 
 const app = initializeApp(firebaseConfig);
@@ -300,6 +327,8 @@ const cloudState: CloudSnapshotState = {
   history: [],
   friendRequests: [],
   chats: [],
+  entitlement: null,
+  ownerCodes: [],
 };
 
 const listeners = new Set<(snapshot: CloudSnapshotState) => void>();
@@ -308,6 +337,8 @@ let unsubHistory: Unsubscribe | null = null;
 let unsubRequests: Unsubscribe | null = null;
 let unsubChats: Unsubscribe | null = null;
 let unsubProfile: Unsubscribe | null = null;
+let unsubEntitlement: Unsubscribe | null = null;
+let unsubOwnerCodes: Unsubscribe | null = null;
 let profileEnsuredUid: string | null = null;
 
 function notifyListeners(): void {
@@ -319,6 +350,8 @@ function notifyListeners(): void {
     history: cloudState.history.map((x) => ({ ...x })),
     friendRequests: cloudState.friendRequests.map((x) => ({ ...x, participants: [...x.participants] })),
     chats: cloudState.chats.map((x) => ({ ...x, participants: [...x.participants] })),
+    entitlement: cloudState.entitlement ? { ...cloudState.entitlement } : null,
+    ownerCodes: cloudState.ownerCodes.map((x) => ({ ...x })),
   };
   listeners.forEach((cb) => cb(snapshot));
   window.dispatchEvent(new CustomEvent('bymonta:cloud-update', { detail: snapshot }));
@@ -335,6 +368,10 @@ function stopSubListeners(): void {
   unsubChats = null;
   unsubProfile?.();
   unsubProfile = null;
+  unsubEntitlement?.();
+  unsubEntitlement = null;
+  unsubOwnerCodes?.();
+  unsubOwnerCodes = null;
 }
 
 function getPendingUsername(): string {
@@ -678,6 +715,210 @@ async function syncHistoryItem(item: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+async function syncEntitlement(input: {
+  plan: 'free' | 'premium' | 'owner';
+  codeHash?: string;
+  dailyDate: string;
+  dailyCount: number;
+  roomsCreatedToday: number;
+  unlockedAtMs?: number;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user)) return;
+  await ensureUserProfile(user);
+
+  const path = `users/${user.uid}/entitlement/current`;
+  const entRef = doc(db, 'users', user.uid, 'entitlement', 'current');
+  const cleanPlan = input.plan === 'owner' || input.plan === 'premium' ? input.plan : 'free';
+  const cleanCodeHash = clip(input.codeHash, 64, '');
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dailyDate || ''))
+    ? String(input.dailyDate)
+    : new Date().toISOString().slice(0, 10);
+  const cleanCount = clampInt(input.dailyCount, 0, 500, 0);
+  const cleanRooms = clampInt(input.roomsCreatedToday, 0, 200, 0);
+  const cleanUnlocked = Math.max(0, Math.floor(Number(input.unlockedAtMs) || 0));
+
+  try {
+    const existing = await getDoc(entRef);
+    if (!existing.exists()) {
+      await setDoc(entRef, {
+        uid: user.uid.slice(0, LIMITS.UID_MAX),
+        plan: cleanPlan,
+        codeHash: cleanCodeHash,
+        dailyDate: cleanDate,
+        dailyCount: cleanCount,
+        roomsCreatedToday: cleanRooms,
+        unlockedAtMs: cleanUnlocked,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(entRef, {
+        plan: cleanPlan,
+        codeHash: cleanCodeHash,
+        dailyDate: cleanDate,
+        dailyCount: cleanCount,
+        roomsCreatedToday: cleanRooms,
+        unlockedAtMs: cleanUnlocked,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function createVipCode(input: {
+  label?: string;
+  maxUses?: number;
+  customCode?: string;
+} = {}): Promise<{ code: string; codeHash: string; label: string; maxUses: number }> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user)) {
+    throw new Error('Inicia sesión y verifica tu correo para generar códigos VIP.');
+  }
+  await ensureUserProfile(user);
+
+  const rawCode = normalizeVipCode(input.customCode || '') || generateVipCodeCandidate('MONTA');
+  const code = clip(rawCode.replace(/[^A-Z0-9_-]/g, ''), 64, generateVipCodeCandidate('MONTA'));
+  if (code.length < 4) {
+    throw new Error('El código debe tener al menos 4 caracteres.');
+  }
+  const codeHash = await sha256CodeDigest(code);
+  const label = clip(input.label, 100, 'Pase VIP');
+  const maxUses = clampInt(input.maxUses, 1, 5000, 1);
+
+  const vipPath = `vipCodes/${codeHash}`;
+  const notePath = `users/${user.uid}/ownerCodes/${codeHash}`;
+
+  try {
+    await setDoc(doc(db, 'vipCodes', codeHash), {
+      codeHash,
+      plan: 'premium',
+      active: true,
+      maxUses,
+      usedCount: 0,
+      createdByUid: user.uid.slice(0, LIMITS.UID_MAX),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, vipPath);
+  }
+
+  try {
+    await setDoc(doc(db, 'users', user.uid, 'ownerCodes', codeHash), {
+      codeHash,
+      code,
+      label,
+      maxUses,
+      usedCount: 0,
+      active: true,
+      createdByUid: user.uid.slice(0, LIMITS.UID_MAX),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, notePath);
+  }
+
+  return { code, codeHash, label, maxUses };
+}
+
+async function toggleVipCodeActive(codeHash: string, active: boolean): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user) || !/^[a-f0-9]{64}$/.test(String(codeHash || ''))) return;
+  await ensureUserProfile(user);
+  const vipPath = `vipCodes/${codeHash}`;
+  const notePath = `users/${user.uid}/ownerCodes/${codeHash}`;
+
+  try {
+    await updateDoc(doc(db, 'vipCodes', codeHash), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, vipPath);
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', user.uid, 'ownerCodes', codeHash), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, notePath);
+  }
+}
+
+async function redeemDynamicVipCode(rawCode: string): Promise<{
+  valid: boolean;
+  tier: 'free' | 'premium' | 'owner';
+  label: string;
+  codeHash?: string;
+  reason?: string;
+}> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user)) {
+    return { valid: false, tier: 'free', label: '', reason: 'requires_auth' };
+  }
+  const cleaned = normalizeVipCode(rawCode);
+  if (!cleaned) {
+    return { valid: false, tier: 'free', label: '', reason: 'empty' };
+  }
+  await ensureUserProfile(user);
+
+  const codeHash = await sha256CodeDigest(cleaned);
+  const vipPath = `vipCodes/${codeHash}`;
+  const vipRef = doc(db, 'vipCodes', codeHash);
+
+  let snap;
+  try {
+    snap = await getDoc(vipRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, vipPath);
+  }
+
+  if (!snap || !snap.exists()) {
+    return { valid: false, tier: 'free', label: '', reason: 'not_found' };
+  }
+
+  const data = snap.data() || {};
+  const active = data.active === true;
+  const maxUses = Math.max(1, Number(data.maxUses) || 1);
+  const usedCount = Math.max(0, Number(data.usedCount) || 0);
+
+  if (!active || usedCount >= maxUses) {
+    return { valid: false, tier: 'free', label: '', reason: 'expired' };
+  }
+
+  try {
+    await updateDoc(vipRef, {
+      usedCount: usedCount + 1,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, vipPath);
+  }
+
+  const unlockedAtMs = Date.now();
+  await syncEntitlement({
+    plan: 'premium',
+    codeHash,
+    dailyDate: getTodayKey(),
+    dailyCount: 0,
+    roomsCreatedToday: 0,
+    unlockedAtMs,
+  });
+
+  return {
+    valid: true,
+    tier: 'premium',
+    label: 'Mega Fan VIP',
+    codeHash,
+  };
 }
 
 async function searchUsersByUsername(rawQuery: string): Promise<CloudUserProfile[]> {
@@ -1275,6 +1516,68 @@ function attachUserListeners(user: User): void {
     }
   );
 
+  const attachOwnerCodesListener = () => {
+    if (unsubOwnerCodes) return;
+    const codesPath = `users/${user.uid}/ownerCodes`;
+    const codesQ = query(collection(db, 'users', user.uid, 'ownerCodes'), where('createdByUid', '==', user.uid));
+    unsubOwnerCodes = onSnapshot(
+      codesQ,
+      (snap) => {
+        const list: CloudOwnerCodeNote[] = snap.docs.map((d) => {
+          const dt = d.data();
+          return {
+            codeHash: String(dt.codeHash || d.id),
+            code: String(dt.code || ''),
+            label: String(dt.label || 'Pase VIP'),
+            maxUses: Number(dt.maxUses) || 1,
+            usedCount: Number(dt.usedCount) || 0,
+            active: dt.active !== false,
+            updatedAtMs: timestampToMs(dt.updatedAt),
+          };
+        });
+        list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        cloudState.ownerCodes = list;
+        notifyListeners();
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, codesPath);
+      }
+    );
+  };
+
+  if (user.email === 'ossoss123w@gmail.com') {
+    attachOwnerCodesListener();
+  }
+
+  const entPath = `users/${user.uid}/entitlement/current`;
+  unsubEntitlement = onSnapshot(
+    doc(db, 'users', user.uid, 'entitlement', 'current'),
+    (snap) => {
+      if (!snap.exists()) {
+        cloudState.entitlement = null;
+        notifyListeners();
+        return;
+      }
+      const d = snap.data();
+      const plan = d.plan === 'owner' || d.plan === 'premium' ? d.plan : 'free';
+      cloudState.entitlement = {
+        plan,
+        codeHash: String(d.codeHash || ''),
+        dailyDate: String(d.dailyDate || ''),
+        dailyCount: Number(d.dailyCount) || 0,
+        roomsCreatedToday: Number(d.roomsCreatedToday) || 0,
+        unlockedAtMs: Number(d.unlockedAtMs) || 0,
+      };
+      if (plan === 'owner' || user.email === 'ossoss123w@gmail.com') {
+        attachOwnerCodesListener();
+      }
+      notifyListeners();
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, entPath);
+    }
+  );
+
   const favPath = `users/${user.uid}/favorites`;
   const favQ = query(collection(db, 'users', user.uid, 'favorites'), where('uid', '==', user.uid));
   unsubFavs = onSnapshot(
@@ -1397,6 +1700,8 @@ async function applySignedInUser(user: User | null): Promise<void> {
     cloudState.history = [];
     cloudState.friendRequests = [];
     cloudState.chats = [];
+    cloudState.entitlement = null;
+    cloudState.ownerCodes = [];
     notifyListeners();
     return;
   }
@@ -1414,6 +1719,8 @@ async function applySignedInUser(user: User | null): Promise<void> {
     cloudState.history = [];
     cloudState.friendRequests = [];
     cloudState.chats = [];
+    cloudState.entitlement = null;
+    cloudState.ownerCodes = [];
     notifyListeners();
     return;
   }
@@ -1530,6 +1837,8 @@ const api = {
       participants: [...x.participants],
     })),
     chats: cloudState.chats.map((x) => ({ ...x, participants: [...x.participants] })),
+    entitlement: cloudState.entitlement ? { ...cloudState.entitlement } : null,
+    ownerCodes: cloudState.ownerCodes.map((x) => ({ ...x })),
   }),
   subscribe(cb: (snapshot: CloudSnapshotState) => void): () => void {
     listeners.add(cb);
@@ -1546,6 +1855,10 @@ const api = {
   syncFavorite,
   removeFavorite,
   syncHistoryItem,
+  syncEntitlement,
+  createVipCode,
+  toggleVipCodeActive,
+  redeemDynamicVipCode,
   searchUsersByUsername,
   sendFriendRequest,
   respondFriendRequest,

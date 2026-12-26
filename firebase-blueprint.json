@@ -353,6 +353,95 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "roomId", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "EntitlementStatus": {
+      "title": "EntitlementStatus",
+      "description": "Estado del plan (free, premium, owner), consumo diario y desbloqueo por código VIP.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "premium", "owner"]
+        },
+        "codeHash": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "dailyDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dailyCount": { "type": "integer" },
+        "roomsCreatedToday": { "type": "integer" },
+        "unlockedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "plan", "codeHash", "dailyDate", "dailyCount", "roomsCreatedToday", "unlockedAtMs", "createdAt", "updatedAt"]
+    },
+    "VipCode": {
+      "title": "VipCode",
+      "description": "Código VIP generado por el propietario almacenado únicamente por su hash SHA-256.",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["premium"]
+        },
+        "active": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "plan", "active", "maxUses", "usedCount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "OwnerCodeNote": {
+      "title": "OwnerCodeNote",
+      "description": "Registro privado del propietario con el texto y etiqueta de los códigos VIP que generó.",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "code": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 100 },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "code", "label", "maxUses", "usedCount", "active", "createdByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -371,6 +460,18 @@
     "/users/{userId}/history/{historyId}": {
       "schema": { "$ref": "#/entities/HistoryEntry" },
       "description": "Subcolección privada de episodios y minuto exacto."
+    },
+    "/users/{userId}/entitlement/{docId}": {
+      "schema": { "$ref": "#/entities/EntitlementStatus" },
+      "description": "Subcolección privada con plan de suscripción y límites diarios del usuario."
+    },
+    "/users/{userId}/ownerCodes/{codeHash}": {
+      "schema": { "$ref": "#/entities/OwnerCodeNote" },
+      "description": "Subcolección privada exclusiva del propietario para listar y copiar sus códigos VIP generados."
+    },
+    "/vipCodes/{codeHash}": {
+      "schema": { "$ref": "#/entities/VipCode" },
+      "description": "Hashes de códigos VIP canjeables (sin listado ni texto plano)."
     },
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },
