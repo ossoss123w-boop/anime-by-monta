@@ -6379,8 +6379,9 @@
 
       try {
         let resData = null;
+        const malIdHint = state.currentAnime?.malId || '';
         const resolveRes = await fetchBackendJson(
-          `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}`,
+          `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}${malIdHint ? `&malId=${encodeURIComponent(malIdHint)}` : ''}`,
           22000
         );
         if (loadId !== state.activeLoadId) return;

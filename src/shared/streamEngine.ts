@@ -472,20 +472,22 @@ export function buildAliasVariants(titles: string[], baseSlug: string): { aliase
 
 async function resolveGlobalAnimeContext(
   slug: string,
-  titleHint: string
+  titleHint: string,
+  malIdHint?: number | null
 ): Promise<GlobalAnimeContext> {
   const cleanSlug = stripVariantSuffix(slug);
   const cleanTitle = String(titleHint || cleanSlug.replace(/-/g, ' '))
     .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
     .trim();
 
-  const cacheKey = `global-ctx:v1:${cleanSlug}:${cleanTitle.toLowerCase()}`;
+  const validHintMal = Number.isFinite(Number(malIdHint)) && Number(malIdHint) > 0 ? Math.floor(Number(malIdHint)) : null;
+  const cacheKey = `global-ctx:v2:${cleanSlug}:${cleanTitle.toLowerCase()}:${validHintMal || 0}`;
   const cached = getCached<GlobalAnimeContext>(cacheKey);
-  if (cached) return cached;
+  if (cached && (cached.malId || !validHintMal)) return cached;
 
   const collectedTitles: string[] = [cleanTitle];
   let format: GlobalAnimeContext['format'] = 'UNKNOWN';
-  let malId: number | null = null;
+  let malId: number | null = validHintMal;
   let anilistId: number | null = null;
 
   const shortTitle = cleanTitle.split(/[:–—]| - /)[0]?.trim() || cleanTitle;
@@ -569,7 +571,9 @@ async function resolveGlobalAnimeContext(
     aliases,
     slugAliases,
   };
-  return setCached(cacheKey, ctx, 20 * 60 * 1000);
+  // Never long-cache null malId (AniList/Jikan can transiently rate-limit Cloudflare Workers IPs)
+  const ttlMs = malId ? 20 * 60 * 1000 : 30 * 1000;
+  return setCached(cacheKey, ctx, ttlMs);
 }
 
 /* ============================================================================
@@ -1263,13 +1267,14 @@ export async function resolveEpisodeForAllTracks(params: {
   ep: number;
   title: string;
   requestedAudio: AudioLangId | 'auto';
+  malIdHint?: number | null;
   forceRefresh?: boolean;
 }) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
-  const ctx = await resolveGlobalAnimeContext(params.slug, params.title);
+  const ctx = await resolveGlobalAnimeContext(params.slug, params.title, params.malIdHint);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
 
-  const cacheKey = `resolve-v5:${cleanSlug}:${epNum}:${params.requestedAudio === 'ar' ? 'ar' : 'base'}`;
+  const cacheKey = `resolve-v6:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === 'ar' ? 'ar' : 'base'}`;
   const cached = !params.forceRefresh
     ? getCached<{ tracks: ResolvedTrack[]; diagnostics: ProviderDiagnostic[] }>(cacheKey)
     : null;
@@ -2940,6 +2945,8 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
       rawAudio === 'jp-sub' || rawAudio === 'es-lat' || rawAudio === 'es-cast' || rawAudio === 'ar'
         ? rawAudio
         : 'auto';
+    const rawMalId = parseInt(url.searchParams.get('malId') || '', 10);
+    const malIdHint = Number.isFinite(rawMalId) && rawMalId > 0 ? rawMalId : null;
     const forceRefresh = url.searchParams.get('fresh') === '1' || url.searchParams.get('refresh') === '1';
 
     if (!slug) return jsonResponse({ success: false, message: 'Slug requerido' }, 400);
@@ -2949,9 +2956,12 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         ep,
         title,
         requestedAudio: reqAudio,
+        malIdHint,
         forceRefresh,
       });
-      return jsonResponse({ success: true, data });
+      const res = jsonResponse({ success: true, data });
+      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      return res;
     } catch (err) {
       return jsonResponse(
         { success: false, message: (err as Error)?.message || 'Error resolviendo stream del episodio' },

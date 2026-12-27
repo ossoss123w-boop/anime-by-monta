@@ -336,15 +336,16 @@ function buildAliasVariants(titles, baseSlug) {
     slugAliases: [...slugSet].slice(0, 10)
   };
 }
-async function resolveGlobalAnimeContext(slug, titleHint) {
+async function resolveGlobalAnimeContext(slug, titleHint, malIdHint) {
   const cleanSlug = stripVariantSuffix(slug);
   const cleanTitle = String(titleHint || cleanSlug.replace(/-/g, " ")).replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, "").trim();
-  const cacheKey = `global-ctx:v1:${cleanSlug}:${cleanTitle.toLowerCase()}`;
+  const validHintMal = Number.isFinite(Number(malIdHint)) && Number(malIdHint) > 0 ? Math.floor(Number(malIdHint)) : null;
+  const cacheKey = `global-ctx:v2:${cleanSlug}:${cleanTitle.toLowerCase()}:${validHintMal || 0}`;
   const cached = getCached(cacheKey);
-  if (cached) return cached;
+  if (cached && (cached.malId || !validHintMal)) return cached;
   const collectedTitles = [cleanTitle];
   let format = "UNKNOWN";
-  let malId = null;
+  let malId = validHintMal;
   let anilistId = null;
   const shortTitle = cleanTitle.split(/[:–—]| - /)[0]?.trim() || cleanTitle;
   const [alResult] = await Promise.all([
@@ -398,7 +399,8 @@ async function resolveGlobalAnimeContext(slug, titleHint) {
     aliases,
     slugAliases
   };
-  return setCached(cacheKey, ctx, 20 * 60 * 1e3);
+  const ttlMs = malId ? 20 * 60 * 1e3 : 30 * 1e3;
+  return setCached(cacheKey, ctx, ttlMs);
 }
 function isHevcOrUnsupportedCodecHint(text) {
   const s = String(text || "").toLowerCase();
@@ -952,9 +954,9 @@ function classifyAudioFromType(typeStr, fallback = "jp-sub") {
 }
 async function resolveEpisodeForAllTracks(params) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
-  const ctx = await resolveGlobalAnimeContext(params.slug, params.title);
+  const ctx = await resolveGlobalAnimeContext(params.slug, params.title, params.malIdHint);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
-  const cacheKey = `resolve-v5:${cleanSlug}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
+  const cacheKey = `resolve-v6:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
   const cached = !params.forceRefresh ? getCached(cacheKey) : null;
   let allTracks;
   let diagnostics;
@@ -2343,6 +2345,8 @@ async function handleApiRequest(request, url) {
     const title = (url.searchParams.get("title") || "").trim();
     const rawAudio = (url.searchParams.get("audio") || "auto").trim();
     const reqAudio = rawAudio === "jp-sub" || rawAudio === "es-lat" || rawAudio === "es-cast" || rawAudio === "ar" ? rawAudio : "auto";
+    const rawMalId = parseInt(url.searchParams.get("malId") || "", 10);
+    const malIdHint = Number.isFinite(rawMalId) && rawMalId > 0 ? rawMalId : null;
     const forceRefresh = url.searchParams.get("fresh") === "1" || url.searchParams.get("refresh") === "1";
     if (!slug) return jsonResponse({ success: false, message: "Slug requerido" }, 400);
     try {
@@ -2351,9 +2355,12 @@ async function handleApiRequest(request, url) {
         ep,
         title,
         requestedAudio: reqAudio,
+        malIdHint,
         forceRefresh
       });
-      return jsonResponse({ success: true, data });
+      const res = jsonResponse({ success: true, data });
+      res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+      return res;
     } catch (err) {
       return jsonResponse(
         { success: false, message: err?.message || "Error resolviendo stream del episodio" },

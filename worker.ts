@@ -22,6 +22,18 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return await handleApiRequest(request, url);
     }
-    return await env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    const ct = assetRes.headers.get('content-type') || '';
+    if (ct.includes('text/html') || url.pathname === '/' || url.pathname.endsWith('.html')) {
+      const headers = new Headers(assetRes.headers);
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.set('Pragma', 'no-cache');
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers,
+      });
+    }
+    return assetRes;
   },
 };
