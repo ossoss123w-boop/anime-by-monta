@@ -14,8 +14,8 @@
   <link rel="icon" type="image/png" href="/assets/bymonta-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Arabic:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Arabic:wght@500;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
   <script type="module" src="/src/services/providerGateway.ts"></script>
   <script type="module" src="/src/firebaseBridge.ts"></script>
   <script type="module" src="/src/membershipBridge.ts"></script>
@@ -1110,21 +1110,74 @@
       background: #000000;
       border-radius: var(--radius-lg);
       overflow: hidden;
+      isolation: isolate;
+      transform: translateZ(0);
       border: 1px solid rgba(255, 255, 255, 0.08);
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
       user-select: none;
     }
 
-    .player-shell video { width: 100%; height: 100%; border: 0; display: block; background: #000; }
+    .player-shell video,
+    #native-video {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border: 0;
+      display: block;
+      opacity: 1;
+      visibility: visible;
+      background: #000000;
+      transform: translateZ(0);
+    }
     .player-shell video::-webkit-media-controls { display: none !important; }
     .player-shell video::cue {
-      background: rgba(8, 9, 14, 0.78);
+      background: transparent;
+      color: transparent;
+      opacity: 0;
+    }
+
+    /* Custom HTML Subtitle Overlay (supports Arabic RTL, ES accents, sync & zero Chrome blur bugs) */
+    .player-sub-overlay {
+      position: absolute;
+      left: 50%;
+      bottom: 72px;
+      transform: translate3d(-50%, 0, 0);
+      width: max-content;
+      max-width: min(88%, 880px);
+      z-index: 6;
+      pointer-events: none;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.28rem;
+      transition: bottom 0.22s var(--ease-out);
+    }
+    .player-shell:not(.is-controls-visible) .player-sub-overlay,
+    .player-shell.controls-hidden .player-sub-overlay {
+      bottom: 24px;
+    }
+    .player-sub-cue {
+      display: inline-block;
+      padding: 0.3rem 0.78rem;
+      border-radius: 8px;
+      background: rgba(5, 6, 10, var(--sub-bg-alpha, 0.82));
       color: #ffffff;
       font-family: var(--font-body);
-      font-size: clamp(1rem, 2.2vw, 1.45rem);
+      font-size: var(--sub-font-size, clamp(0.98rem, 2.15vw, 1.38rem));
       font-weight: 600;
-      text-shadow: 0 2px 6px rgba(0,0,0,0.95);
-      line-height: 1.35;
+      line-height: 1.44;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.96), 0 0 2px rgba(0, 0, 0, 0.95);
+      white-space: pre-line;
+      unicode-bidi: plaintext;
+    }
+    .player-sub-cue[dir="rtl"] {
+      font-family: 'Noto Sans Arabic', var(--font-body), sans-serif;
+      direction: rtl;
+      unicode-bidi: plaintext;
+      line-height: 1.55;
     }
 
     .player-top-bar {
@@ -1156,8 +1209,7 @@
       display: inline-flex;
       align-items: center;
       gap: 0.45rem;
-      background: rgba(12, 13, 19, 0.78);
-      backdrop-filter: blur(10px);
+      background: rgba(12, 13, 19, 0.88);
       border: 1px solid rgba(255,255,255,0.14);
       border-radius: 99px;
       padding: 0.25rem 0.75rem;
@@ -1175,8 +1227,7 @@
       width: 66px;
       height: 66px;
       border-radius: 50%;
-      background: rgba(10, 11, 16, 0.78);
-      backdrop-filter: blur(10px);
+      background: rgba(10, 11, 16, 0.88);
       border: 1px solid rgba(255,255,255,0.16);
       color: #ffffff;
       display: grid;
@@ -1355,20 +1406,18 @@
       white-space: nowrap;
     }
 
-    /* FLOATING GLASSMORPHIC SETTINGS POPOVER (GEAR MENU) */
+    /* FLOATING SETTINGS POPOVER (NO backdrop-filter OVER <video> SURFACE) */
     .player-settings-popover {
       position: absolute;
       right: 14px;
       bottom: 66px;
-      width: min(335px, calc(100% - 28px));
+      width: min(345px, calc(100% - 28px));
       max-height: calc(100% - 84px);
       overflow-y: auto;
-      background: rgba(13, 14, 20, 0.94);
-      backdrop-filter: blur(22px) saturate(140%);
-      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      background: rgba(12, 13, 20, 0.96);
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 14px;
-      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.88);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.9);
       padding: 0.55rem;
       z-index: 14;
       color: #ffffff;
@@ -1504,7 +1553,7 @@
     .player-overlay {
       position: absolute;
       inset: 0;
-      background: rgba(8, 9, 12, 0.92);
+      background: rgba(5, 5, 7, 0.94);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -1514,6 +1563,57 @@
       gap: 0.85rem;
       z-index: 9;
     }
+
+    /* OWNER-ONLY COLLAPSIBLE TECHNICAL DIAGNOSTICS PANEL */
+    .owner-diag-panel {
+      margin-top: 0.7rem;
+      background: rgba(11, 12, 18, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: var(--radius-md);
+      padding: 0.6rem 0.95rem;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+    }
+    .owner-diag-panel summary {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      color: #e5e7eb;
+      list-style: none;
+    }
+    .owner-diag-panel summary::-webkit-details-marker { display: none; }
+    .owner-diag-body {
+      margin-top: 0.65rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+    }
+    .owner-diag-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.34rem 0.52rem;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .owner-diag-badge {
+      padding: 0.12rem 0.42rem;
+      border-radius: 5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 0.66rem;
+    }
+    .owner-diag-badge.ok { background: rgba(42, 184, 133, 0.16); color: #6ee7b7; }
+    .owner-diag-badge.err { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+    .owner-diag-badge.warn { background: rgba(250, 184, 24, 0.16); color: #fde68a; }
 
     /* CRUNCHYROLL ORANGE-TO-GOLD SPLIT PAYWALL */
     .paywall-overlay {
@@ -2423,8 +2523,11 @@
               id="native-video"
               class="hidden"
               playsinline
-              crossorigin="anonymous"
+              preload="auto"
             ></video>
+
+            <!-- CUSTOM HTML SUBTITLE OVERLAY (ES / AR RTL) -->
+            <div id="player-sub-overlay" class="player-sub-overlay hidden" aria-live="polite"></div>
 
             <!-- TOP PLAYER INFO OVERLAY -->
             <div id="player-top-bar" class="player-top-bar hidden">
@@ -2530,6 +2633,15 @@
               <button type="button" class="btn btn-sm btn-primary" id="next-ep-btn" data-focusable="true" onclick="stepEpisode(1)">Siguiente ›</button>
             </div>
           </div>
+
+          <!-- OWNER-ONLY TECHNICAL DIAGNOSTICS (DISCREET COLLAPSIBLE) -->
+          <details id="owner-diag-panel" class="owner-diag-panel hidden">
+            <summary>
+              <span>Diagnóstico Técnico (Propietario)</span>
+              <span id="owner-diag-summary-tag" class="section-sub" style="font-size:0.72rem;">Listo</span>
+            </summary>
+            <div id="owner-diag-body" class="owner-diag-body"></div>
+          </details>
 
           <!-- HIDDEN FILE INPUTS USED BY PLAYER SETTINGS MENU -->
           <input
@@ -2932,6 +3044,15 @@
       subtitleTracks: [],
       activeSubtitleId: '',
       subtitleOffsetSec: 0,
+      subtitleCues: [],
+      subtitleSize: 'normal',
+      subtitleBgOpacity: 0.82,
+      subtitleLikelyHardsub: false,
+      manualSubtitleChoice: false,
+      lastRenderedSubKey: '',
+      ownerDiagLog: [],
+      watchdogTimer: null,
+      watchdogActiveToken: 0,
       settingsOpen: false,
       settingsMenuView: 'main',
       controlsHideTimer: null,
@@ -3016,11 +3137,31 @@
       const trimmed = url.trim();
       if (!trimmed) return false;
       if (trimmed.startsWith('blob:')) return true;
-      return /\.(mp4|m3u8|webm|ogg)(\?|#|$)/i.test(trimmed);
+      return /\.(mp4|m3u8|webm|ogg)(\?|#|$)/i.test(trimmed) || /zilla-networks\.com\/m3u8\//i.test(trimmed);
     }
 
     function isHlsUrl(url) {
-      return typeof url === 'string' && /\.m3u8(\?|#|$)/i.test(url.trim());
+      if (typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      if (/\.m3u8(\?|#|$)/i.test(trimmed) || /\/m3u8\/[a-z0-9_-]+/i.test(trimmed)) return true;
+      if (/\/api\/proxy\/media\?/i.test(trimmed)) {
+        try {
+          const inner = new URL(trimmed, window.location.origin).searchParams.get('url') || '';
+          return /\.m3u8(\?|#|$)/i.test(inner) || /\/m3u8\/[a-z0-9_-]+/i.test(inner);
+        } catch {
+          return /m3u8/i.test(trimmed);
+        }
+      }
+      return false;
+    }
+
+    function isHevcOrUnsupportedHint(hint) {
+      const s = String(hint || '').toLowerCase();
+      return /(?:^|[^a-z0-9])(hevc|h\.?265|x265|hvc1|hev1|10[\s_-]*bit|hi10p)(?:[^a-z0-9]|$)/i.test(s);
+    }
+
+    function containsArabicCharsClient(text) {
+      return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(String(text || ''));
     }
 
     function srtToVtt(rawText) {
@@ -3045,6 +3186,93 @@
         }
       }
       return `${out.join('\n')}\n`;
+    }
+
+    function parseVttTimestampSec(ts) {
+      const parts = String(ts || '').trim().replace(',', '.').split(':');
+      if (parts.length === 3) {
+        return Math.max(0, (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseFloat(parts[2]) || 0));
+      }
+      if (parts.length === 2) {
+        return Math.max(0, (parseInt(parts[0], 10) || 0) * 60 + (parseFloat(parts[1]) || 0));
+      }
+      return 0;
+    }
+
+    function parseWebVttCuesClient(vttText) {
+      const normalized = String(vttText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const blocks = normalized.split(/\n{2,}/);
+      const cues = [];
+      for (const blk of blocks) {
+        const lines = blk.split('\n').map(l => l.replace(/\r/g, '')).filter(l => l.trim() !== '');
+        if (!lines.length) continue;
+        if (/^(WEBVTT|NOTE|STYLE|REGION)\b/i.test(lines[0].trim())) continue;
+        let tsIdx = lines.findIndex(l => l.includes('-->'));
+        if (tsIdx === -1) continue;
+        const tsLine = lines[tsIdx];
+        const m = tsLine.match(/(\d{1,2}:?\d{2}:\d{2}[.,]\d{3}|\d{1,2}:\d{2}[.,]\d{3})\s*-->\s*(\d{1,2}:?\d{2}:\d{2}[.,]\d{3}|\d{1,2}:\d{2}[.,]\d{3})/);
+        if (!m) continue;
+        const start = parseVttTimestampSec(m[1]);
+        const end = parseVttTimestampSec(m[2]);
+        const rawText = lines
+          .slice(tsIdx + 1)
+          .join('\n')
+          .replace(/<[^>]+>/g, '')
+          .replace(/\{\\an\d+\}/gi, '')
+          .trim();
+        if (!rawText || end <= start) continue;
+        cues.push({ start, end, text: rawText });
+      }
+      return cues;
+    }
+
+    function getSubtitleFontSizeCss(sizeKey) {
+      if (sizeKey === 'small') return 'clamp(0.84rem, 1.55vw, 1.12rem)';
+      if (sizeKey === 'large') return 'clamp(1.18rem, 2.6vw, 1.72rem)';
+      if (sizeKey === 'xlarge') return 'clamp(1.36rem, 3.1vw, 2.08rem)';
+      return 'clamp(0.98rem, 2.15vw, 1.38rem)';
+    }
+
+    function syncHtmlSubtitleCue(currentSec) {
+      const overlayEl = document.getElementById('player-sub-overlay');
+      if (!overlayEl) return;
+      const cues = state.subtitleCues || [];
+      if (!state.pendingSubtitle || !cues.length) {
+        if (state.lastRenderedSubKey !== '') {
+          state.lastRenderedSubKey = '';
+          overlayEl.textContent = '';
+          overlayEl.classList.add('hidden');
+        }
+        return;
+      }
+      const t = Number(currentSec) || 0;
+      const active = [];
+      for (let i = 0; i < cues.length; i++) {
+        const c = cues[i];
+        if (t >= c.start && t <= c.end) active.push(c.text);
+      }
+      const subLang = String(state.pendingSubtitle?.lang || '').toLowerCase();
+      const joined = active.join('\n');
+      const renderKey = `${joined}|${state.subtitleSize}|${state.subtitleBgOpacity}|${subLang}`;
+      if (renderKey === state.lastRenderedSubKey) return;
+      state.lastRenderedSubKey = renderKey;
+
+      overlayEl.textContent = '';
+      if (!active.length) {
+        overlayEl.classList.add('hidden');
+        return;
+      }
+      overlayEl.style.setProperty('--sub-font-size', getSubtitleFontSizeCss(state.subtitleSize));
+      overlayEl.style.setProperty('--sub-bg-alpha', String(state.subtitleBgOpacity ?? 0.82));
+      for (const txt of active) {
+        const span = document.createElement('div');
+        span.className = 'player-sub-cue';
+        const isRtl = subLang === 'ar' || containsArabicCharsClient(txt);
+        span.setAttribute('dir', isRtl ? 'rtl' : 'ltr');
+        span.textContent = txt;
+        overlayEl.appendChild(span);
+      }
+      overlayEl.classList.remove('hidden');
     }
 
     function shiftVttTimestamps(vttText, offsetSec = 0) {
@@ -4965,6 +5193,22 @@
           : 'Buscar anime en español...';
       }
 
+      const watchVisible = !document.getElementById('watch-view')?.classList.contains('hidden');
+      if (watchVisible && (state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto')) {
+        state.manualSubtitleChoice = false;
+        const preferLang = next === 'AR' ? 'ar' : 'es';
+        const match = (state.subtitleTracks || []).find(t =>
+          preferLang === 'ar'
+            ? t.srclang === 'ar'
+            : (t.srclang === 'es' || t.srclang === 'es-419')
+        ) || state.subtitleTracks?.[0];
+        if (match) {
+          activateRemoteSubtitle(match.vttUrl || match.rawUrl, match.label, match.srclang || preferLang, match.id, true);
+        } else {
+          searchOpenSubtitles(true);
+        }
+      }
+
       const searchVisible = !document.getElementById('tab-search')?.classList.contains('hidden');
       const latestVisible = !document.getElementById('tab-latest')?.classList.contains('hidden');
       if (searchVisible && state.searchQuery) {
@@ -5591,7 +5835,7 @@
     }
 
     function isBlockedHostClient(url) {
-      return /zilla-networks\.com|hqq\.tv|waaw\.|netu\.|embedgram|doubleclick|googlesyndication|adsterra|mega\.nz|1fichier\.com|mediafire\.com|rapidgator|mixdrop\.|streamtape\.|upstream\.to|pixeldrain\.com\/u\/|buzzheavier/i.test(String(url || ''));
+      return /hqq\.tv|waaw\.|netu\.|embedgram|doubleclick|googlesyndication|adsterra|mega\.nz|1fichier\.com|mediafire\.com|rapidgator|mixdrop\.|streamtape\.|upstream\.to|pixeldrain\.com\/u\/|buzzheavier/i.test(String(url || ''));
     }
 
     function buildClientTrackUrl(rawMediaUrl, referer, useBackendProxy) {
@@ -5601,7 +5845,7 @@
         if (referer) p.set('ref', referer);
         return `/api/proxy/media?${p.toString()}`;
       }
-      if (/\.m3u8(\?|#|$)/i.test(rawMediaUrl)) {
+      if (isHlsUrl(rawMediaUrl)) {
         return rawMediaUrl;
       }
       return CONFIG.proxyUrl ? buildProxyUrl(rawMediaUrl) : rawMediaUrl;
@@ -5613,18 +5857,27 @@
       const toTrack = (rawMediaUrl, qHint, ref) => {
         const valid = NET.sanitizeHttpUrl(rawMediaUrl, false);
         if (!valid || !isDirectVideoUrl(valid)) return null;
-        if (/\.jpg|\.jpeg|\.png|\.gif|\.webp|\.svg|\.vtt|\.srt|\.html|\.js|\.css|favicon|blank\.mp4/i.test(valid)) return null;
+        if (/\.jpg|\.jpeg|\.png|\.gif|\.webp|\.svg|\.vtt|\.srt|\.html|\.js|\.css|favicon|blank\.mp4|big_buck_bunny|sample\.mp4|intro\.mp4/i.test(valid)) return null;
+        if (isHevcOrUnsupportedHint(`${qHint} ${valid}`)) return null;
         const kind = isHlsUrl(valid) ? 'hls' : 'mp4';
         return {
           id: `cli-${Math.random().toString(36).slice(2, 9)}`,
           audio,
           quality: inferTrackQualityClient(`${qHint} ${valid}`),
           kind,
+          codecHint: 'unknown',
           streamUrl: buildClientTrackUrl(valid, ref || safe, useBackendProxy),
           rawUrl: valid,
           isDirect: true
         };
       };
+
+      const zillaM = safe.match(/^https?:\/\/player\.zilla-networks\.com\/(?:play|e|embed)\/([a-zA-Z0-9_-]+)/i);
+      if (zillaM?.[1]) {
+        const m3u8Url = `https://player.zilla-networks.com/m3u8/${zillaM[1]}`;
+        const tr = toTrack(m3u8Url, '1080p', `https://player.zilla-networks.com/play/${zillaM[1]}`);
+        return tr ? [tr] : [];
+      }
 
       if (isDirectVideoUrl(safe)) {
         const tr = toTrack(safe, '', safe);
@@ -5668,6 +5921,13 @@
             }
           } catch {}
         }
+      }
+
+      const videoRe = /<video\b([^>]+)>/gi;
+      let vm;
+      while ((vm = videoRe.exec(corpus)) !== null) {
+        const srcM = vm[1].match(/\bsrc=["']([^"']+)["']/i);
+        if (srcM?.[1]) push(srcM[1], '720p', safe);
       }
 
       const sourceRe = /<source\b([^>]+)>/gi;
@@ -5839,7 +6099,14 @@
         state.activeSubtitleId = '';
         state.pendingSubtitle = null;
         state.subtitleOffsetSec = 0;
+        state.subtitleCues = [];
+        state.lastRenderedSubKey = '';
+        state.manualSubtitleChoice = false;
+        state.subtitleLikelyHardsub = false;
+        syncHtmlSubtitleCue(0);
       }
+      state.ownerDiagLog = [];
+      renderOwnerDiagnosticsPanel();
       updateClockUI();
       renderEpisodesList();
       updateEpisodeSummaryBar();
@@ -5887,19 +6154,20 @@
           const clientData = await clientResolveEpisode(state.currentSlug, episodeNumber, titleHint, reqAudio);
           if (loadId !== state.activeLoadId) return;
           if (clientData && (clientData.tracks?.length || !resData)) {
-            resData = clientData;
+            resData = { ...(resData || {}), ...clientData, diagnostics: resData?.diagnostics || [] };
           }
         }
 
         const rawTracks = Array.isArray(resData?.tracks) ? resData.tracks : [];
         let sources = rawTracks
-          .filter(t => Boolean(t?.isDirect) && (t?.kind === 'mp4' || t?.kind === 'hls'))
+          .filter(t => Boolean(t?.isDirect) && (t?.kind === 'mp4' || t?.kind === 'hls') && t?.codecHint !== 'hevc' && !isHevcOrUnsupportedHint(`${t?.quality || ''} ${t?.rawUrl || ''}`))
           .map((t, idx) => ({
             id: t.id || `track-${idx}`,
             label: `${getAudioLabel(t.audio || 'jp-sub')} (${t.quality || 'Auto'})`,
             audio: t.audio || 'jp-sub',
             quality: t.quality || 'Auto',
             kind: t.kind === 'hls' ? 'hls' : 'mp4',
+            codecHint: t.codecHint || 'unknown',
             url: t.streamUrl || t.rawUrl,
             rawUrl: t.rawUrl || t.streamUrl,
             mode: 'video',
@@ -5920,13 +6188,14 @@
           const downloads = Array.isArray(epData.downloads) ? epData.downloads : [];
           downloads.forEach((dl, i) => {
             const cleanUrl = NET.sanitizeHttpUrl(dl?.url, false);
-            if (cleanUrl && isDirectVideoUrl(cleanUrl)) {
+            if (cleanUrl && isDirectVideoUrl(cleanUrl) && !isHevcOrUnsupportedHint(cleanUrl)) {
               sources.push({
                 id: `dl-${i}`,
                 label: 'Directo (HD)',
                 audio: 'jp-sub',
                 quality: '720p',
                 kind: isHlsUrl(cleanUrl) ? 'hls' : 'mp4',
+                codecHint: 'unknown',
                 url: buildClientTrackUrl(cleanUrl, '', useBackendProxy),
                 rawUrl: cleanUrl,
                 mode: 'video',
@@ -5937,6 +6206,20 @@
         }
 
         state.resolvedData = resData;
+        state.ownerDiagLog = Array.isArray(resData?.diagnostics) ? [...resData.diagnostics] : [];
+        if (resData?.usedGlobalFallback) {
+          state.ownerDiagLog.push({
+            provider: 'Global Fallback',
+            audio: resData.activeAudio || 'jp-sub',
+            status: 'fallback',
+            latencyMs: 0,
+            candidateCount: sources.length,
+            directCount: sources.length,
+            detail: `Doblaje '${reqAudio}' sin stream directo; usando fuente global + subtítulos ${state.langMode}`
+          });
+        }
+        renderOwnerDiagnosticsPanel();
+
         state.availableAudios = Array.isArray(resData?.availableAudios) ? resData.availableAudios : [];
         if (resData?.activeAudio) {
           state.selectedAudio = resData.activeAudio;
@@ -5946,6 +6229,10 @@
         state.activeArSourceIdx = -1;
         state.activeHdSourceIdx = -1;
         state.activeSourceIdx = Math.max(0, pickBestTrackIndex(sources, state.selectedQuality));
+
+        if (state.selectedAudio !== 'jp-sub' && state.selectedAudio !== 'auto' && !state.manualSubtitleChoice) {
+          disableSubtitles(true);
+        }
 
         renderServersBar();
         updateEpisodeSummaryBar();
@@ -6286,11 +6573,20 @@
       updateEpisodeSummaryBar();
 
       if (!src || !src.isDirect) {
+        appendOwnerDiagnostic({
+          provider: 'Player Engine',
+          audio: state.selectedAudio,
+          status: 'no_direct_stream',
+          latencyMs: 0,
+          candidateCount: state.sources.length,
+          directCount: 0,
+          detail: 'Sin pista directa reproducible tras resolver todos los proveedores'
+        });
         showDirectStreamUnavailable('Este episodio no devolvió un vídeo directo reproducible en este momento.');
         return;
       }
 
-      playInNativeVideo(src.url);
+      playInNativeVideo(src.url, false, src.kind || '');
     }
 
     function formatMMSS(totalSec) {
@@ -6453,6 +6749,10 @@
         state.pendingResumeSeconds = Math.floor(video.currentTime);
       }
       state.selectedAudio = audioId;
+      state.manualSubtitleChoice = false;
+      if (audioId !== 'jp-sub' && audioId !== 'auto') {
+        disableSubtitles(true);
+      }
       closePlayerSettings();
       showToast(`Cambiando audio a ${getAudioLabel(audioId)}...`);
       await loadEpisode(state.currentEpisodeNumber || 1, false, state.activeLoadId);
@@ -6685,6 +6985,7 @@
         offBtn.className = `pset-item ${isOff ? 'is-selected' : ''}`;
         offBtn.innerHTML = `<span>${isOff ? '✓ ' : ''}Desactivados</span>`;
         offBtn.onclick = () => {
+          state.manualSubtitleChoice = true;
           disableSubtitles();
           renderPlayerSettingsPopover();
         };
@@ -6698,6 +6999,7 @@
             btn.className = `pset-item ${active ? 'is-selected' : ''}`;
             btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(tr.label)}</span><span class="pset-val">${escapeHtml((tr.srclang || tr.lang || 'es').toUpperCase())}</span>`;
             btn.onclick = () => {
+              state.manualSubtitleChoice = true;
               activateRemoteSubtitle(tr.vttUrl || tr.rawUrl, tr.label, tr.srclang || 'es', tr.id);
               closePlayerSettings();
             };
@@ -6710,12 +7012,17 @@
           fetchBtn.innerHTML = `<span>Buscar subtítulos disponibles</span><span class="pset-val">Multi-idioma</span>`;
           fetchBtn.onclick = () => searchOpenSubtitles(false);
           pop.appendChild(fetchBtn);
+
+          const hardsubNote = document.createElement('div');
+          hardsubNote.className = 'pset-sync-row';
+          hardsubNote.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);line-height:1.35;">${state.subtitleLikelyHardsub ? 'Este stream suele incluir subtítulos incrustados en el vídeo o sin pistas externas.' : 'No hay pistas externas cargadas aún; puedes subir un archivo .SRT / .VTT.'}</span>`;
+          pop.appendChild(hardsubNote);
         }
 
         const syncBox = document.createElement('div');
         syncBox.className = 'pset-sync-row';
-        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Sincronización de subtítulos:</span>`;
-        [-2, -0.5, 0, 0.5, 2].forEach(sec => {
+        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Sincronización (-5s a +5s):</span>`;
+        [-5, -2, -0.5, 0, 0.5, 2, 5].forEach(sec => {
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = `pset-chip ${Number(state.subtitleOffsetSec || 0) === sec ? 'active' : ''}`;
@@ -6724,6 +7031,30 @@
           syncBox.appendChild(chip);
         });
         pop.appendChild(syncBox);
+
+        const sizeBox = document.createElement('div');
+        sizeBox.className = 'pset-sync-row';
+        sizeBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Tamaño de subtítulos:</span>`;
+        [
+          { id: 'small', label: 'Pequeño' },
+          { id: 'normal', label: 'Normal' },
+          { id: 'large', label: 'Grande' },
+          { id: 'xlarge', label: 'Extra' }
+        ].forEach(sz => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = `pset-chip ${(state.subtitleSize || 'normal') === sz.id ? 'active' : ''}`;
+          chip.textContent = sz.label;
+          chip.onclick = () => {
+            state.subtitleSize = sz.id;
+            state.lastRenderedSubKey = '';
+            const videoEl = document.getElementById('native-video');
+            syncHtmlSubtitleCue(videoEl?.currentTime || 0);
+            renderPlayerSettingsPopover();
+          };
+          sizeBox.appendChild(chip);
+        });
+        pop.appendChild(sizeBox);
 
         const upEs = document.createElement('button');
         upEs.type = 'button';
@@ -6851,6 +7182,119 @@
       });
     }
 
+    function isOwnerDiagnosticVisible() {
+      return window.BYMONTA_MEMBERSHIP?.getEffectiveTier?.() === 'owner';
+    }
+
+    function appendOwnerDiagnostic(entry) {
+      if (!entry) return;
+      state.ownerDiagLog = Array.isArray(state.ownerDiagLog) ? state.ownerDiagLog : [];
+      state.ownerDiagLog.push({
+        provider: String(entry.provider || 'Sistema'),
+        audio: String(entry.audio || state.selectedAudio || 'jp-sub'),
+        status: String(entry.status || 'info'),
+        latencyMs: Number(entry.latencyMs) || 0,
+        candidateCount: Number(entry.candidateCount) || 0,
+        directCount: Number(entry.directCount) || 0,
+        detail: String(entry.detail || '')
+      });
+      renderOwnerDiagnosticsPanel();
+    }
+
+    function renderOwnerDiagnosticsPanel() {
+      const panel = document.getElementById('owner-diag-panel');
+      const body = document.getElementById('owner-diag-body');
+      const tag = document.getElementById('owner-diag-summary-tag');
+      if (!panel || !body) return;
+
+      if (!isOwnerDiagnosticVisible()) {
+        panel.classList.add('hidden');
+        body.innerHTML = '';
+        return;
+      }
+
+      panel.classList.remove('hidden');
+      const logs = Array.isArray(state.ownerDiagLog) ? state.ownerDiagLog : [];
+      const activeSrc = getActiveSourceObj();
+      const video = document.getElementById('native-video');
+      const resTxt = video && video.videoWidth > 0 ? `${video.videoWidth}x${video.videoHeight}` : '0x0';
+      const errCount = logs.filter(l => /err|timeout|403|codec|zero/i.test(l.status)).length;
+      if (tag) {
+        tag.textContent = `${state.resolvedData?.format || 'SERIES'} · ${state.sources.length} pistas · ${resTxt}${errCount ? ` · ${errCount} avisos` : ''}`;
+      }
+
+      body.innerHTML = '';
+      const metaRow = document.createElement('div');
+      metaRow.className = 'owner-diag-row';
+      const mSpan = document.createElement('span');
+      mSpan.textContent = `Slug: ${state.currentSlug || '-'} · Ep ${state.currentEpisodeNumber || 1} · MAL ${state.resolvedData?.malId || state.currentAnime?.malId || '-'} · Stream activo: ${activeSrc ? `${activeSrc.kind.toUpperCase()} ${activeSrc.quality}` : 'ninguno'}`;
+      const mBadge = document.createElement('span');
+      mBadge.className = `owner-diag-badge ${video && video.videoWidth > 0 ? 'ok' : 'warn'}`;
+      mBadge.textContent = `Video ${resTxt}`;
+      metaRow.appendChild(mSpan);
+      metaRow.appendChild(mBadge);
+      body.appendChild(metaRow);
+
+      for (const item of logs) {
+        const row = document.createElement('div');
+        row.className = 'owner-diag-row';
+        const left = document.createElement('span');
+        left.textContent = `${item.provider} [${item.audio}] — ${item.detail || item.status}`;
+        const badge = document.createElement('span');
+        const stLow = String(item.status || '').toLowerCase();
+        const cls = stLow === 'ok' ? 'ok' : (stLow === 'no_match' || stLow === 'fallback' || stLow === 'info') ? 'warn' : 'err';
+        badge.className = `owner-diag-badge ${cls}`;
+        badge.textContent = `${item.status} · ${item.latencyMs}ms`;
+        row.appendChild(left);
+        row.appendChild(badge);
+        body.appendChild(row);
+      }
+    }
+
+    function clearVideoWatchdog() {
+      if (state.watchdogTimer) {
+        clearTimeout(state.watchdogTimer);
+        state.watchdogTimer = null;
+      }
+    }
+
+    function scheduleVideoWatchdog(video, reason, playToken, onFailOver) {
+      clearVideoWatchdog();
+      if (!video || !onFailOver) return;
+      state.watchdogTimer = setTimeout(() => {
+        if (playToken !== state.watchdogActiveToken) return;
+        const watchView = document.getElementById('watch-view');
+        if (!watchView || watchView.classList.contains('hidden')) return;
+        if (video.classList.contains('hidden')) return;
+        if (video.readyState < 2) return;
+
+        const w = video.videoWidth || 0;
+        const h = video.videoHeight || 0;
+        const q = typeof video.getVideoPlaybackQuality === 'function' ? video.getVideoPlaybackQuality() : null;
+        const totalFrames = q ? q.totalVideoFrames : (typeof video.webkitDecodedFrameCount === 'number' ? video.webkitDecodedFrameCount : null);
+        const isZeroDim = w === 0 || h === 0;
+        const isAudioOnlyFrames = totalFrames === 0 && !video.paused && (video.currentTime || 0) > 1.5;
+
+        if (isZeroDim || isAudioOnlyFrames) {
+          appendOwnerDiagnostic({
+            provider: 'Watchdog GPU/Codec',
+            audio: state.selectedAudio,
+            status: 'codec_error',
+            latencyMs: 3000,
+            candidateCount: state.sources.length,
+            directCount: 0,
+            detail: `${reason}: pantalla blanca detectada (videoWidth=${w}, videoHeight=${h}, frames=${String(totalFrames)}) -> rotando fuente`
+          });
+          if (video.currentTime > 1) {
+            state.pendingResumeSeconds = Math.floor(video.currentTime);
+          }
+          onFailOver('Stream sin imagen renderizable en navegador; rotando a la siguiente fuente...', true);
+        } else {
+          renderOwnerDiagnosticsPanel();
+        }
+      }, 3000);
+    }
+
     function bindVideoListenersOnce() {
       bindPlayerShellControlsOnce();
       const video = document.getElementById('native-video');
@@ -6860,6 +7304,7 @@
       video.addEventListener('timeupdate', () => {
         if (video.classList.contains('hidden')) return;
         updatePlayerProgressUI();
+        syncHtmlSubtitleCue(video.currentTime || 0);
         const cur = Math.floor(video.currentTime || 0);
         const dur = Math.floor(Number.isFinite(video.duration) ? video.duration : 0);
         if (state.roomId && !state.isApplyingRemoteSync && !video.paused) {
@@ -6875,11 +7320,16 @@
 
       video.addEventListener('progress', () => updatePlayerProgressUI());
       video.addEventListener('volumechange', () => updatePlayerProgressUI());
-      video.addEventListener('loadedmetadata', () => updatePlayerProgressUI());
+      video.addEventListener('loadedmetadata', () => {
+        updatePlayerProgressUI();
+        renderOwnerDiagnosticsPanel();
+      });
+      video.addEventListener('loadeddata', () => renderOwnerDiagnosticsPanel());
 
       const handlePlaybackInteraction = () => {
         if (video.classList.contains('hidden')) return;
         updatePlayerProgressUI();
+        syncHtmlSubtitleCue(video.currentTime || 0);
         showPlayerControls(true);
         const cur = Math.floor(video.currentTime || 0);
         const dur = Math.floor(Number.isFinite(video.duration) ? video.duration : 0);
@@ -6892,7 +7342,12 @@
         }
       };
 
-      video.addEventListener('seeked', handlePlaybackInteraction);
+      video.addEventListener('seeked', () => {
+        handlePlaybackInteraction();
+        if (typeof state.activeFailOverFn === 'function' && video.readyState >= 2) {
+          scheduleVideoWatchdog(video, 'seek', state.watchdogActiveToken, state.activeFailOverFn);
+        }
+      });
       video.addEventListener('play', handlePlaybackInteraction);
       video.addEventListener('pause', () => {
         if (!video.ended) handlePlaybackInteraction();
@@ -6900,6 +7355,7 @@
     }
 
     function destroyHls() {
+      clearVideoWatchdog();
       if (state.hlsInstance) {
         state.hlsInstance.destroy();
         state.hlsInstance = null;
@@ -6928,13 +7384,14 @@
       }
     }
 
-    async function playInNativeVideo(rawStreamUrl, triedProxy = false) {
+    async function playInNativeVideo(rawStreamUrl, triedProxy = false, explicitKind = '') {
       let streamUrl = NET.sanitizeHttpUrl(rawStreamUrl, true);
       const video = document.getElementById('native-video');
       const overlay = document.getElementById('player-overlay');
       const spinner = document.getElementById('overlay-spinner');
       const actions = document.getElementById('overlay-actions');
 
+      const playToken = ++state.watchdogActiveToken;
       bindVideoListenersOnce();
       video.classList.remove('hidden');
       document.getElementById('player-controls')?.classList.remove('hidden');
@@ -6954,7 +7411,7 @@
         try {
           const innerUrl = new URL(streamUrl, window.location.origin).searchParams.get('url') || '';
           if (innerUrl) {
-            streamUrl = /\.m3u8(\?|#|$)/i.test(innerUrl) ? innerUrl : (CONFIG.proxyUrl ? buildProxyUrl(innerUrl) : innerUrl);
+            streamUrl = isHlsUrl(innerUrl) ? innerUrl : (CONFIG.proxyUrl ? buildProxyUrl(innerUrl) : innerUrl);
           }
         } catch {}
       }
@@ -6970,29 +7427,19 @@
                 : (CONFIG.proxyUrl ? buildProxyUrl(streamUrl) : streamUrl)))
         : streamUrl;
 
-      const isHlsStream = isHlsUrl(streamUrl) || /\/api\/proxy\/media\?url=.*\.m3u8/i.test(streamUrl);
+      const isHlsStream = explicitKind === 'hls' || isHlsUrl(streamUrl) || isHlsUrl(effectiveUrl);
       if (isHlsStream) {
         try {
           await ensureExternalScript('https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js', () => typeof Hls !== 'undefined');
         } catch {}
       }
 
-      const markNativeReady = () => {
+      const failOverToNextSource = (errMsg, skipSameUrlProxyRetry = false) => {
+        if (playToken !== state.watchdogActiveToken) return;
         clearTimeout(state.overlayTimer);
-        overlay.classList.add('hidden');
-        applyInitialVideoTime(video);
-        updateEpisodeSummaryBar();
-        updatePlayerProgressUI();
-        showPlayerControls(true);
-        if (state.pendingSubtitle) {
-          attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
-        }
-      };
-
-      const failOverToNextSource = (errMsg) => {
-        clearTimeout(state.overlayTimer);
-        if (!triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/') && !streamUrl.startsWith(CONFIG.proxyUrl || '___')) {
-          playInNativeVideo(streamUrl, true);
+        clearVideoWatchdog();
+        if (!skipSameUrlProxyRetry && !triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/') && !streamUrl.startsWith(CONFIG.proxyUrl || '___')) {
+          playInNativeVideo(streamUrl, true, explicitKind);
           return;
         }
         if (state.sources.length > 1 && state.activeSourceIdx + 1 < state.sources.length) {
@@ -7003,28 +7450,111 @@
         }
         showDirectStreamUnavailable(errMsg || 'No se pudo reproducir el stream directo de este episodio.');
       };
+      state.activeFailOverFn = failOverToNextSource;
+
+      const markNativeReady = () => {
+        if (playToken !== state.watchdogActiveToken) return;
+        clearTimeout(state.overlayTimer);
+        overlay.classList.add('hidden');
+        applyInitialVideoTime(video);
+        updateEpisodeSummaryBar();
+        updatePlayerProgressUI();
+        renderOwnerDiagnosticsPanel();
+        showPlayerControls(true);
+        if (state.pendingSubtitle) {
+          attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
+        }
+        scheduleVideoWatchdog(video, 'init', playToken, failOverToNextSource);
+      };
 
       if (isHlsStream && typeof Hls !== 'undefined' && Hls.isSupported()) {
         const hls = new Hls({ enableWorker: true });
         state.hlsInstance = hls;
         hls.loadSource(effectiveUrl);
         hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        hls.on(Hls.Events.MANIFEST_PARSED, (_evt, manifestData) => {
+          if (playToken !== state.watchdogActiveToken) return;
+          const levels = Array.isArray(manifestData?.levels) ? manifestData.levels : (hls.levels || []);
+          const compatIndices = [];
+          let hevcCount = 0;
+          levels.forEach((lvl, idx) => {
+            const vCodec = String(lvl?.videoCodec || lvl?.attrs?.CODECS || '');
+            if (isHevcOrUnsupportedHint(vCodec)) {
+              hevcCount++;
+            } else {
+              compatIndices.push(idx);
+            }
+          });
+          if (levels.length > 0 && compatIndices.length === 0) {
+            appendOwnerDiagnostic({
+              provider: 'HLS Codec Filter',
+              audio: state.selectedAudio,
+              status: 'codec_error',
+              latencyMs: 0,
+              candidateCount: levels.length,
+              directCount: 0,
+              detail: 'Manifest HLS solo contiene HEVC/H.265 (no renderizable); rotando fuente'
+            });
+            failOverToNextSource('Stream HEVC no compatible con este navegador; probando otra fuente...', true);
+            return;
+          }
+          if (hevcCount > 0 && compatIndices.length > 0) {
+            const bestCompat = compatIndices[compatIndices.length - 1];
+            hls.currentLevel = bestCompat;
+            appendOwnerDiagnostic({
+              provider: 'HLS Codec Filter',
+              audio: state.selectedAudio,
+              status: 'ok',
+              latencyMs: 0,
+              candidateCount: levels.length,
+              directCount: compatIndices.length,
+              detail: `Descartados ${hevcCount} niveles HEVC; fijado nivel compatible #${bestCompat}`
+            });
+          }
           markNativeReady();
           if (!state.roomId || state.roomPlaying) {
             video.play().catch(() => {});
           }
         });
-        hls.on(Hls.Events.LEVEL_SWITCHED, () => updateEpisodeSummaryBar());
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, lvlData) => {
+          updateEpisodeSummaryBar();
+          const lvl = hls.levels?.[lvlData?.level];
+          if (lvl && isHevcOrUnsupportedHint(lvl.videoCodec || '')) {
+            const safeIdx = hls.levels.findIndex(l => !isHevcOrUnsupportedHint(l?.videoCodec || ''));
+            if (safeIdx >= 0) hls.currentLevel = safeIdx;
+          }
+        });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal) {
+            appendOwnerDiagnostic({
+              provider: 'HLS.js',
+              audio: state.selectedAudio,
+              status: data.response?.code ? `http_${data.response.code}` : 'hls_fatal',
+              latencyMs: 0,
+              candidateCount: 1,
+              directCount: 0,
+              detail: `${data.type || 'fatal'}: ${data.details || 'error'}${data.response?.code ? ` (HTTP ${data.response.code})` : ''}`
+            });
             failOverToNextSource('No se pudo cargar este stream de vídeo en este momento.');
           }
         });
       } else {
         video.src = effectiveUrl;
         video.onloadeddata = () => markNativeReady();
-        video.onerror = () => failOverToNextSource('No se pudo reproducir este vídeo directamente.');
+        video.onerror = () => {
+          const code = video.error?.code || 0;
+          const codeMap = { 1: 'ABORTED', 2: 'NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+          appendOwnerDiagnostic({
+            provider: 'HTML5 Video',
+            audio: state.selectedAudio,
+            status: codeMap[code] || 'video_error',
+            latencyMs: 0,
+            candidateCount: 1,
+            directCount: 0,
+            detail: `${codeMap[code] || 'ERROR'} (code=${code}) en ${effectiveUrl.slice(0, 90)}`
+          });
+          failOverToNextSource('No se pudo reproducir este vídeo directamente.', code === 3);
+        };
         if (!state.roomId || state.roomPlaying) {
           video.play().catch(() => {
             if (video.readyState >= 2) overlay.classList.add('hidden');
@@ -7034,7 +7564,17 @@
 
       clearTimeout(state.overlayTimer);
       state.overlayTimer = setTimeout(() => {
+        if (playToken !== state.watchdogActiveToken) return;
         if (video.readyState < 2 && !video.classList.contains('hidden')) {
+          appendOwnerDiagnostic({
+            provider: 'Player Timeout',
+            audio: state.selectedAudio,
+            status: 'timeout',
+            latencyMs: 11000,
+            candidateCount: 1,
+            directCount: 0,
+            detail: 'Timeout 11s conectando con el stream'
+          });
           failOverToNextSource('Tiempo de espera agotado al conectar con el stream.');
         } else {
           overlay.classList.add('hidden');
@@ -7050,38 +7590,25 @@
     }
 
     /* =========================================================================
-       7. SUBTÍTULOS (.SRT / .VTT LOCAL + AUTOMÁTICOS /api/subtitles + SYNC)
+       7. SUBTÍTULOS (.SRT / .VTT LOCAL + AUTOMÁTICOS /api/subtitles + SYNC + HTML RTL)
        ========================================================================= */
     function attachVttToVideo(vttText, label = 'Subtítulos', srclang = 'es', silentToast = false) {
       const video = document.getElementById('native-video');
       const rawVtt = vttText;
       const shiftedVtt = shiftVttTimestamps(rawVtt, state.subtitleOffsetSec || 0);
       state.pendingSubtitle = { rawVtt, vtt: shiftedVtt, label, lang: srclang };
+      state.subtitleCues = parseWebVttCuesClient(shiftedVtt);
+      state.lastRenderedSubKey = '';
 
-      video.querySelectorAll('track').forEach(t => t.remove());
+      if (video) {
+        video.querySelectorAll('track').forEach(t => t.remove());
+      }
       if (state.activeBlobSubUrl) {
         URL.revokeObjectURL(state.activeBlobSubUrl);
         state.activeBlobSubUrl = null;
       }
 
-      const blob = new Blob([shiftedVtt], { type: 'text/vtt;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      state.activeBlobSubUrl = blobUrl;
-
-      const track = document.createElement('track');
-      track.kind = 'subtitles';
-      track.label = label;
-      track.srclang = srclang;
-      track.src = blobUrl;
-      track.default = true;
-      video.appendChild(track);
-
-      setTimeout(() => {
-        for (let i = 0; i < video.textTracks.length; i++) {
-          video.textTracks[i].mode = i === video.textTracks.length - 1 ? 'showing' : 'disabled';
-        }
-      }, 60);
-
+      syncHtmlSubtitleCue(video?.currentTime || 0);
       updateEpisodeSummaryBar();
       updatePlayerProgressUI();
 
@@ -7096,9 +7623,11 @@
       try {
         const raw = await file.text();
         const vtt = srtToVtt(raw);
-        const tag = lang === 'ar' ? `Árabe · ${file.name}` : file.name;
+        const isAr = lang === 'ar' || containsArabicCharsClient(vtt);
+        const tag = isAr ? `Árabe · ${file.name}` : file.name;
         state.activeSubtitleId = `local-${Date.now()}`;
-        attachVttToVideo(vtt, tag, lang === 'ar' ? 'ar' : 'es');
+        state.manualSubtitleChoice = true;
+        attachVttToVideo(vtt, tag, isAr ? 'ar' : 'es');
         closePlayerSettings();
       } catch (err) {
         showToast('No se pudo leer el archivo de subtítulos');
@@ -7107,7 +7636,7 @@
       }
     }
 
-    function disableSubtitles() {
+    function disableSubtitles(silent = false) {
       const video = document.getElementById('native-video');
       if (video) {
         for (let i = 0; i < video.textTracks.length; i++) {
@@ -7121,9 +7650,12 @@
       }
       state.pendingSubtitle = null;
       state.activeSubtitleId = '';
+      state.subtitleCues = [];
+      state.lastRenderedSubKey = '';
+      syncHtmlSubtitleCue(0);
       updateEpisodeSummaryBar();
       updatePlayerProgressUI();
-      showToast('Subtítulos desactivados');
+      if (!silent) showToast('Subtítulos desactivados');
     }
 
     const CLIENT_SUB_CATALOG = {
@@ -7142,7 +7674,7 @@
       jpn: { srclang: 'ja', name: 'Japonés', priority: 11 }
     };
 
-    async function clientSearchSubtitles(malId, title, season, ep) {
+    async function clientSearchSubtitles(malId, title, season, ep, formatHint = '') {
       hydrateProviderNet();
       let resolvedMal = String(malId || '').trim();
       const cleanTitle = String(title || '').replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '').trim();
@@ -7154,10 +7686,21 @@
       const armData = await tryFetchJson(`${NET.arm}/api/v2/ids?mal=${encodeURIComponent(resolvedMal)}`, { timeoutMs: 5500 }).catch(() => null);
       const imdb = armData?.imdb || '';
       if (!imdb) return [];
-      const subRes = await tryFetchJson(`${NET.subs}/subtitles/series/${encodeURIComponent(`${imdb}:${season}:${ep}`)}.json`, { timeoutMs: 7500 }).catch(() => null);
+      const isMovie = /movie|pel[ií]cula|film/i.test(String(formatHint || ''));
+      const subEndpoints = isMovie
+        ? [`${NET.subs}/subtitles/movie/${encodeURIComponent(imdb)}.json`, `${NET.subs}/subtitles/series/${encodeURIComponent(`${imdb}:${season}:${ep}`)}.json`]
+        : [`${NET.subs}/subtitles/series/${encodeURIComponent(`${imdb}:${season}:${ep}`)}.json`];
+      let rawSubList = [];
+      for (const epUrl of subEndpoints) {
+        const subRes = await tryFetchJson(epUrl, { timeoutMs: 7500 }).catch(() => null);
+        if (Array.isArray(subRes?.subtitles) && subRes.subtitles.length) {
+          rawSubList = subRes.subtitles;
+          break;
+        }
+      }
       const out = [];
       const counts = new Map();
-      for (const s of subRes?.subtitles || []) {
+      for (const s of rawSubList) {
         const code = String(s?.lang || '').toLowerCase().trim();
         const rawUrl = NET.sanitizeHttpUrl(s?.url || '', false);
         if (!rawUrl || !code) continue;
@@ -7181,6 +7724,7 @@
     async function searchOpenSubtitles(silent = false) {
       const malId = state.currentAnime?.malId || '';
       const title = state.currentAnime?.title || state.currentSlug?.replace(/-/g, ' ') || '';
+      const formatHint = state.resolvedData?.format || state.currentAnime?.type || '';
       const season = Math.max(1, parseInt(document.getElementById('sub-season-input')?.value || '1', 10));
       const ep = state.currentEpisodeNumber || 1;
       const loadId = state.activeLoadId;
@@ -7189,16 +7733,17 @@
 
       try {
         const res = await fetchBackendJson(
-          `/api/subtitles?malId=${encodeURIComponent(malId)}&title=${encodeURIComponent(title)}&season=${season}&ep=${ep}`,
+          `/api/subtitles?malId=${encodeURIComponent(malId)}&title=${encodeURIComponent(title)}&season=${season}&ep=${ep}&format=${encodeURIComponent(formatHint)}`,
           12000
         );
         if (loadId !== state.activeLoadId) return;
         let tracks = Array.isArray(res?.tracks) ? res.tracks : [];
         if (!tracks.length) {
-          tracks = await clientSearchSubtitles(malId, title, season, ep);
+          tracks = await clientSearchSubtitles(malId, title, season, ep, formatHint);
           if (loadId !== state.activeLoadId) return;
         }
         state.subtitleTracks = tracks;
+        state.subtitleLikelyHardsub = tracks.length === 0;
 
         if (!tracks.length) {
           if (!silent) showToast('No se encontraron subtítulos remotos (puedes subir .SRT/.VTT en Ajustes)');
@@ -7206,12 +7751,15 @@
           return;
         }
 
-        // Auto-activar pista española o árabe si estamos en audio original sin subtítulo activo
-        if (!state.pendingSubtitle && (state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto')) {
+        // Regla estricta: auto-activar ES o AR según selector del header SOLO con audio japonés
+        const isJapaneseAudio = state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto';
+        if (isJapaneseAudio && !state.manualSubtitleChoice) {
           const preferLang = state.langMode === 'AR' ? 'ar' : 'es';
-          const autoTrack = tracks.find(t => t.srclang === preferLang) || tracks[0];
-          if (autoTrack) {
-            await activateRemoteSubtitle(autoTrack.vttUrl || autoTrack.rawUrl, autoTrack.label, autoTrack.srclang || 'es', autoTrack.id, true);
+          const autoTrack = preferLang === 'ar'
+            ? (tracks.find(t => t.srclang === 'ar') || tracks.find(t => t.srclang === 'es' || t.srclang === 'es-419') || tracks[0])
+            : (tracks.find(t => t.srclang === 'es') || tracks.find(t => t.srclang === 'es-419') || tracks[0]);
+          if (autoTrack && state.activeSubtitleId !== autoTrack.id) {
+            await activateRemoteSubtitle(autoTrack.vttUrl || autoTrack.rawUrl, autoTrack.label, autoTrack.srclang || preferLang, autoTrack.id, true);
           }
         }
         if (state.settingsOpen) renderPlayerSettingsPopover();
@@ -7263,7 +7811,11 @@
        8. NAVEGACIÓN & HISTORIAL (CONTINUAR VIENDO)
        ========================================================================= */
     function stopPlayerPlayback() {
+      state.watchdogActiveToken += 1;
+      clearTimeout(state.overlayTimer);
       destroyHls();
+      syncHtmlSubtitleCue(0);
+      document.getElementById('player-sub-overlay')?.classList.add('hidden');
       const video = document.getElementById('native-video');
       if (video) {
         video.pause();
@@ -7628,6 +8180,7 @@
         ownerWrap.classList.toggle('hidden', unlockedTier !== 'owner');
         ownerBtn.textContent = previewFree ? 'Restaurar Propietario Ilimitado' : 'Probar vista gratuita';
       }
+      renderOwnerDiagnosticsPanel();
       if (ownerCodesList && unlockedTier === 'owner') {
         const codes = m.getOwnerCodes?.() || [];
         ownerCodesList.innerHTML = '';

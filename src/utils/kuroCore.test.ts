@@ -527,8 +527,89 @@ test('formatTimeMMSS and computeSyncedRoomSeconds track exact synced playback ti
   assert.equal(resolveRouteTab('#perfil'), 'social');
 });
 
+import {
+  containsArabicText,
+  shouldAutoActivateSubtitles,
+  isHevcOrIncompatibleCodec,
+  parseWebVttCues,
+} from './kuroCore';
+import {
+  buildAliasVariants,
+  rewriteHlsPlaylist,
+  isHevcOrUnsupportedCodecHint,
+  isBlockedEmbedHost,
+} from '../shared/streamEngine';
 
+test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
+  const srt = `1
+00:00:01,000 --> 00:00:03,500
+{\\an8}<i>¡Año nuevo en España!</i>
 
+2
+00:00:05,000 --> 00:00:08,000
+مرحبا بكم في الحلقة الأولى!`;
 
+  const cues = parseWebVttCues(srt, 0.5);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].startSec, 1.5);
+  assert.equal(cues[0].endSec, 4.0);
+  assert.equal(cues[0].text, '¡Año nuevo en España!');
+  assert.equal(cues[0].isRtl, false);
 
+  assert.equal(cues[1].isRtl, true);
+  assert.equal(containsArabicText(cues[1].text), true);
+  assert.equal(cues[1].startSec, 5.5);
+});
 
+test('shouldAutoActivateSubtitles enables ES/AR auto-subs ONLY for Japanese original audio', () => {
+  assert.equal(shouldAutoActivateSubtitles('jp-sub'), true);
+  assert.equal(shouldAutoActivateSubtitles('auto'), true);
+  assert.equal(shouldAutoActivateSubtitles('es-lat'), false);
+  assert.equal(shouldAutoActivateSubtitles('es-cast'), false);
+  assert.equal(shouldAutoActivateSubtitles('ar'), false);
+});
+
+test('HEVC/10-bit detection and HLS master/media playlist rewriter handle keys, maps, and segments', () => {
+  assert.equal(isHevcOrIncompatibleCodec('video_1080p_hevc_10bit.mp4'), true);
+  assert.equal(isHevcOrUnsupportedCodecHint('CODECS="hvc1.1.6.L120,mp4a.40.2"'), true);
+  assert.equal(isHevcOrUnsupportedCodecHint('CODECS="avc1.640028,mp4a.40.2"'), false);
+  assert.equal(isBlockedEmbedHost('https://player.zilla-networks.com/play/eb4f9232'), false);
+
+  const masterWithHevcAndAvc = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="hvc1.1.6.L120,mp4a.40.2"
+https://cdn.example.com/hevc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,CODECS="avc1.640028,mp4a.40.2"
+avc/index.m3u8`;
+
+  const rw = rewriteHlsPlaylist(masterWithHevcAndAvc, 'https://cdn.example.com/root/master.m3u8', 'https://cdn.example.com/');
+  assert.equal(rw.ok, true);
+  if (rw.ok) {
+    assert.equal(rw.body.includes('hevc.m3u8'), false);
+    assert.equal(rw.body.includes('/api/proxy/media?url='), true);
+    assert.equal(rw.body.includes(encodeURIComponent('https://cdn.example.com/root/avc/index.m3u8')), true);
+  }
+
+  const mediaPlaylist = `#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-KEY:METHOD=AES-128,URI="enc.key"
+#EXT-X-MAP:URI="https://player.zilla-networks.com/segs/abc/init.html"
+#EXTINF:10.0,
+https://player.zilla-networks.com/segs/abc/000.html`;
+  const rwMedia = rewriteHlsPlaylist(mediaPlaylist, 'https://player.zilla-networks.com/m3u8/abc', 'https://player.zilla-networks.com/play/abc');
+  assert.equal(rwMedia.ok, true);
+  if (rwMedia.ok) {
+    assert.ok(rwMedia.body.includes(encodeURIComponent('https://player.zilla-networks.com/m3u8/enc.key')));
+    assert.ok(rwMedia.body.includes(encodeURIComponent('https://player.zilla-networks.com/segs/abc/init.html')));
+    assert.ok(rwMedia.body.includes(encodeURIComponent('https://player.zilla-networks.com/segs/abc/000.html')));
+  }
+});
+
+test('buildAliasVariants normalizes subtitles/colons for movies, OVAs, and sequels', () => {
+  const res = buildAliasVariants(
+    ['Berserk: Ougon Jidai-hen III - Kourin', 'Berserk: The Golden Age Arc III - The Advent'],
+    'berserk-ougon-jidai-hen-iii-kourin'
+  );
+  assert.ok(res.aliases.includes('Berserk'));
+  assert.ok(res.aliases.includes('Berserk: The Golden Age Arc III - The Advent'));
+  assert.ok(res.slugAliases.includes('berserk-ougon-jidai-hen-iii-kourin'));
+});

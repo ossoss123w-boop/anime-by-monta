@@ -1089,8 +1089,87 @@ export function mergeAnimeEpisodeLists<T extends { number: number }>(
   return [...byNum.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, val]) => val);
+}export interface ParsedSubtitleCue {
+  startSec: number;
+  endSec: number;
+  text: string;
+  isRtl: boolean;
 }
 
+const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
 
+export function containsArabicText(text: string | null | undefined): boolean {
+  return ARABIC_CHAR_RE.test(String(text || ''));
+}
 
+export function shouldAutoActivateSubtitles(selectedAudio: string | null | undefined): boolean {
+  const a = String(selectedAudio || 'auto').trim().toLowerCase();
+  return a === 'jp-sub' || a === 'auto' || a === '';
+}
+
+export function isHevcOrIncompatibleCodec(hint: string | null | undefined): boolean {
+  return /(?:^|[^a-z0-9])(hevc|h\.?265|x265|hvc1|hev1|10-?bit|hi10p?)(?:[^a-z0-9]|$)/i.test(String(hint || ''));
+}
+
+function parseVttTimestampToSec(raw: string): number {
+  const clean = String(raw || '').trim().replace(',', '.').split(/\s+/)[0];
+  const parts = clean.split(':');
+  if (parts.length === 3) {
+    return (
+      (parseInt(parts[0], 10) || 0) * 3600 +
+      (parseInt(parts[1], 10) || 0) * 60 +
+      (parseFloat(parts[2]) || 0)
+    );
+  }
+  if (parts.length === 2) {
+    return (parseInt(parts[0], 10) || 0) * 60 + (parseFloat(parts[1]) || 0);
+  }
+  return parseFloat(clean) || 0;
+}
+
+export function parseWebVttCues(rawVttOrSrt: string, offsetSec = 0): ParsedSubtitleCue[] {
+  const vtt = srtToVtt(rawVttOrSrt);
+  const blocks = vtt.replace(/\r\n/g, '\n').split(/\n{2,}/);
+  const cues: ParsedSubtitleCue[] = [];
+  const delta = Number(offsetSec) || 0;
+
+  for (const blk of blocks) {
+    const lines = blk
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim() !== '');
+    if (!lines.length) continue;
+    if (/^WEBVTT/i.test(lines[0]) || /^NOTE/i.test(lines[0]) || /^STYLE/i.test(lines[0])) continue;
+
+    const arrowIdx = lines.findIndex((l) => l.includes('-->'));
+    if (arrowIdx === -1) continue;
+    const arrowLine = lines[arrowIdx];
+    const [startRaw, endRest] = arrowLine.split('-->');
+    if (!startRaw || !endRest) continue;
+
+    const startSec = Math.max(0, parseVttTimestampToSec(startRaw) + delta);
+    const endSec = Math.max(0, parseVttTimestampToSec(endRest) + delta);
+    if (endSec <= startSec) continue;
+
+    const bodyLines = lines
+      .slice(arrowIdx + 1)
+      .map((l) =>
+        l
+          .replace(/\{\\[^}]*\}/g, '') // strip ASS/SSA inline style tags {\an8}
+          .replace(/<\/?(?:b|i|u|c|v|font|ruby|rt|span)[^>]*>/gi, '')
+          .trim()
+      )
+      .filter(Boolean);
+    if (!bodyLines.length) continue;
+
+    const text = bodyLines.join('\n');
+    cues.push({
+      startSec,
+      endSec,
+      text,
+      isRtl: containsArabicText(text),
+    });
+  }
+  return cues;
+}
 
