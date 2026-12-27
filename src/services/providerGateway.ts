@@ -1,15 +1,5 @@
 // Compiled network gateway & sanitizer — bundled and minified via Vite
 // so upstream provider addresses are not exposed inline in index.html source.
-import {
-  extractDirectVideoCandidatesFromHtml,
-  formatPlayerRemaining,
-  inferAudioLangFromLabel,
-  pickBestSourceForPreferences,
-} from '../utils/streamExtractor';
-import {
-  normalizeSiteDataForApiEndpoint,
-  resolveApiEndpointToSiteDataUrl,
-} from '../utils/svelteDataDecoder';
 
 const d = (codes: number[]): string =>
   codes.map((c) => String.fromCharCode(c ^ 73)).join('');
@@ -43,8 +33,6 @@ const G = {
   blockedEmbed: d([51, 32, 37, 37, 40, 100, 39, 44, 61, 62, 38, 59, 34, 58, 103, 42, 38, 36]),
   skipEmbed: d([33, 56, 56, 103, 61, 63]),
 } as const;
-
-const CDN_BASE = `https://cdn.${G.catHost}`;
 
 export function sanitizeHttpUrl(rawUrl: unknown, allowBlob = false): string {
   if (typeof rawUrl !== 'string') return '';
@@ -97,7 +85,7 @@ const REGEX_PATTERNS = Object.freeze({
   skipEmbed: new RegExp(escRe(G.skipEmbed), 'i'),
 });
 
-function fetchJsonFast(url: string, timeoutMs = 4500, noStore = false): Promise<unknown> {
+function fetchJsonFast(url: string, timeoutMs = 3800, noStore = false): Promise<unknown> {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   const opts: RequestInit = {
@@ -112,19 +100,47 @@ function fetchJsonFast(url: string, timeoutMs = 4500, noStore = false): Promise<
   });
 }
 
-async function tunnelFetchApiEndpoint(endpoint: string, noStore = false): Promise<unknown> {
-  const siteDataUrl = resolveApiEndpointToSiteDataUrl(endpoint, G.catSite);
-  if (!siteDataUrl) throw new Error('Invalid endpoint');
-  const proxied = `${G.proxy}/?url=${encodeURIComponent(siteDataUrl)}`;
-  const envelope = (await fetchJsonFast(proxied, 5000, noStore)) as Parameters<typeof normalizeSiteDataForApiEndpoint>[1];
-  return normalizeSiteDataForApiEndpoint(endpoint, envelope, G.catSite, CDN_BASE);
+function hedgedGet(targetUrl: string, noStore = false): Promise<unknown> {
+  const proxyUrl = `${G.proxy}/?url=${encodeURIComponent(targetUrl)}`;
+  const pProxy = fetchJsonFast(proxyUrl, 3800, noStore);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let errs = 0;
+    let pDirect: Promise<unknown> | null = null;
+    const done = (data: unknown) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(hedge);
+        resolve(data);
+      }
+    };
+    const fail = (err: unknown) => {
+      errs++;
+      if (!settled && errs >= 2) reject(err);
+    };
+    const hedge = setTimeout(() => {
+      if (!settled && !pDirect) {
+        pDirect = fetchJsonFast(targetUrl, 3800, noStore);
+        pDirect.then(done).catch(fail);
+      }
+    }, 120);
+
+    pProxy.then(done).catch((e) => {
+      if (!pDirect) {
+        clearTimeout(hedge);
+        pDirect = fetchJsonFast(targetUrl, 3800, noStore);
+        pDirect.then(done).catch(fail);
+      } else {
+        fail(e);
+      }
+    });
+  });
 }
 
 export const PROVIDER_NET = Object.freeze({
   apiUrl: G.api,
   proxyUrl: G.proxy,
   catSite: G.catSite,
-  cdnSite: CDN_BASE,
   ar1: G.ar1,
   ar2: G.ar2,
   hd1: G.hd1,
@@ -141,16 +157,6 @@ export const PROVIDER_NET = Object.freeze({
 declare global {
   interface Window {
     __BYMONTA_NET__?: typeof PROVIDER_NET;
-    __BYMONTA_EXTRACTOR__?: {
-      extractDirectVideoCandidatesFromHtml: typeof extractDirectVideoCandidatesFromHtml;
-      inferAudioLangFromLabel: typeof inferAudioLangFromLabel;
-      pickBestSourceForPreferences: typeof pickBestSourceForPreferences;
-      formatPlayerRemaining: typeof formatPlayerRemaining;
-    };
-    __BYMONTA_SVELTE_API__?: {
-      resolveApiEndpointToSiteDataUrl: typeof resolveApiEndpointToSiteDataUrl;
-      normalizeSiteDataForApiEndpoint: typeof normalizeSiteDataForApiEndpoint;
-    };
     __BYMONTA_PREFETCH__?: {
       latest: Promise<unknown> | null;
       latestReleases: Promise<unknown> | null;
@@ -161,25 +167,15 @@ declare global {
 
 if (typeof window !== 'undefined') {
   window.__BYMONTA_NET__ = PROVIDER_NET;
-  window.__BYMONTA_EXTRACTOR__ = {
-    extractDirectVideoCandidatesFromHtml,
-    inferAudioLangFromLabel,
-    pickBestSourceForPreferences,
-    formatPlayerRemaining,
-  };
-  window.__BYMONTA_SVELTE_API__ = {
-    resolveApiEndpointToSiteDataUrl,
-    normalizeSiteDataForApiEndpoint,
-  };
   if (!window.__BYMONTA_PREFETCH__) {
     window.__BYMONTA_PREFETCH__ = {
-      latest: tunnelFetchApiEndpoint('/api/list/latest-episodes', true).catch(() => null),
-      latestReleases: tunnelFetchApiEndpoint(
-        `/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=latest_released&page=1`)}`,
+      latest: hedgedGet(`${G.api}/api/list/latest-episodes`, true).catch(() => null),
+      latestReleases: hedgedGet(
+        `${G.api}/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=latest_released&page=1`)}`,
         true
       ).catch(() => null),
-      popular: tunnelFetchApiEndpoint(
-        `/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=popular&page=1`)}`,
+      popular: hedgedGet(
+        `${G.api}/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=popular&page=1`)}`,
         false
       ).catch(() => null),
     };
