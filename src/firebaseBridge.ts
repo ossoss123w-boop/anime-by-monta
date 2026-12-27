@@ -29,6 +29,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -715,6 +716,49 @@ async function syncHistoryItem(item: {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function removeHistoryItem(slug: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user) || !slug) return;
+  await ensureUserProfile(user);
+  const docId = toSafeDocId(slug, 'anime');
+  const path = `users/${user.uid}/history/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'users', user.uid, 'history', docId));
+    cloudState.history = cloudState.history.filter(
+      (item) => item.slug !== slug && toSafeDocId(item.slug, 'anime') !== docId
+    );
+    notifyListeners();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+async function clearAllHistory(): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedUser(user)) return;
+  await ensureUserProfile(user);
+  const path = `users/${user.uid}/history`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', user.uid, 'history'), where('uid', '==', user.uid))
+    );
+    if (!snap.empty) {
+      const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const d of docs.slice(i, i + 400)) {
+          batch.delete(d.ref);
+        }
+        await batch.commit();
+      }
+    }
+    cloudState.history = [];
+    notifyListeners();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1856,6 +1900,8 @@ const api = {
   syncFavorite,
   removeFavorite,
   syncHistoryItem,
+  removeHistoryItem,
+  clearAllHistory,
   syncEntitlement,
   createVipCode,
   toggleVipCodeActive,

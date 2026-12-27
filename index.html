@@ -885,10 +885,21 @@
 
     .continue-card:hover .continue-thumb-wrap img { transform: scale3d(1.045, 1.045, 1); }
 
+    .continue-thumb-open {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+      display: block;
+    }
+
     .continue-rem-badge {
       position: absolute;
       top: 0.55rem;
-      right: 0.55rem;
+      left: 0.55rem;
       background: rgba(8, 9, 14, 0.84);
       backdrop-filter: blur(8px);
       color: #ffffff;
@@ -896,6 +907,62 @@
       font-weight: 700;
       padding: 0.22rem 0.55rem;
       border-radius: 8px;
+      pointer-events: none;
+    }
+
+    .continue-card-del {
+      position: absolute;
+      top: 0.45rem;
+      right: 0.45rem;
+      z-index: 3;
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: rgba(8, 9, 14, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      font-size: 0.82rem;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+    .continue-card-del::after {
+      content: '';
+      position: absolute;
+      inset: -6px;
+    }
+    .continue-card-del:hover {
+      background: rgba(220, 38, 38, 0.92);
+      border-color: rgba(254, 202, 202, 0.65);
+      transform: scale(1.06);
+    }
+
+    .btn-clear-list {
+      min-height: 36px;
+      padding: 0.35rem 0.85rem;
+      border-radius: var(--radius-sm);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+    .btn-clear-list:hover {
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.26);
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .btn-clear-list.is-confirming {
+      background: rgba(220, 38, 38, 0.22);
+      border-color: rgba(248, 113, 113, 0.65);
+      color: #fecaca;
     }
 
     .continue-progress-track {
@@ -1048,7 +1115,7 @@
       user-select: none;
     }
 
-    .player-shell iframe, .player-shell video { width: 100%; height: 100%; border: 0; display: block; background: #000; }
+    .player-shell video { width: 100%; height: 100%; border: 0; display: block; background: #000; }
     .player-shell video::-webkit-media-controls { display: none !important; }
     .player-shell video::cue {
       background: rgba(8, 9, 14, 0.78);
@@ -1569,62 +1636,6 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    .mode-notice {
-      margin-top: 0.85rem;
-      padding: 0.85rem 1rem;
-      background: rgba(26, 22, 16, 0.9);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(250, 184, 24, 0.35);
-      border-radius: var(--radius-md);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      font-size: 0.84rem;
-      color: #fde68a;
-    }
-
-    .html5-loader {
-      margin-top: 0.85rem;
-      padding: 0.9rem 1rem;
-      background: var(--bg-surface);
-      backdrop-filter: blur(14px);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-md);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.6rem;
-    }
-
-    .html5-loader input[type="url"] {
-      flex: 1;
-      min-width: 220px;
-      background: rgba(8, 9, 13, 0.9);
-      border: 1px solid var(--border-hairline);
-      border-radius: var(--radius-sm);
-      color: #ffffff;
-      padding: 0.45rem 0.75rem;
-      min-height: 38px;
-      font-size: 0.84rem;
-    }
-
-    .player-fallback-bar {
-      margin-top: 0.75rem;
-      padding: 0.7rem 0.95rem;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-hairline);
-      border-radius: var(--radius-md);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.6rem;
-      font-size: 0.8rem;
-      color: var(--text-secondary);
-    }
-
     .control-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; }
     .ar-notice-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; background: rgba(16, 32, 26, 0.85); border: 1px solid rgba(42, 184, 133, 0.35); border-left: 3px solid var(--success); border-radius: var(--radius-md); padding: 0.75rem 1rem; margin-bottom: 1rem; font-size: 0.84rem; color: #d1fae5; }
     .control-group { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
@@ -2065,6 +2076,7 @@
             <h2 class="section-title">Seguir viendo</h2>
             <p id="continue-sub" class="section-sub">Retoma exactamente en el capítulo y minuto donde lo dejaste</p>
           </div>
+          <button type="button" id="continue-clear-btn" class="btn-clear-list" data-focusable="true" onclick="handleClearContinueWatching(this)">Vaciar lista</button>
         </div>
         <div id="continue-grid" class="continue-grid"></div>
       </section>
@@ -2407,13 +2419,6 @@
       <div id="watch-layout" class="watch-layout">
         <div>
           <div id="player-shell" class="player-shell is-controls-visible" data-focusable="true" tabindex="0" aria-label="Reproductor de video">
-            <iframe
-              id="anime-iframe"
-              class="hidden"
-              title="Reproductor de respaldo"
-              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-            ></iframe>
-
             <video
               id="native-video"
               class="hidden"
@@ -2542,41 +2547,6 @@
             onchange="handleLocalSubtitleFile(event, 'ar')"
           />
           <input id="sub-season-input" type="hidden" value="1" />
-
-          <!-- OPTIONAL FALLBACK BAR (ONLY SHOWN WHEN DIRECT STREAM UNAVAILABLE OR MANUAL OVERRIDE) -->
-          <div id="player-fallback-bar" class="player-fallback-bar hidden">
-            <span id="player-fallback-text">Reproducción automática activa</span>
-            <div class="control-group">
-              <button type="button" class="btn btn-sm" onclick="cycleNextServer()">Probar otra fuente</button>
-              <button type="button" class="btn btn-sm" onclick="toggleHtml5Loader()">URL / Vídeo local</button>
-            </div>
-          </div>
-
-          <!-- IFRAME SUBTITLE LIMITATION NOTICE -->
-          <div id="iframe-notice" class="mode-notice hidden" role="status">
-            <span>
-              Fuente externa de respaldo (iframe): este episodio no devolvió un stream directo MP4/HLS; puedes probar otra fuente o cargar una URL directa.
-            </span>
-            <div class="control-group">
-              <a id="open-embed-external" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Abrir externo</a>
-              <button type="button" class="btn btn-sm" onclick="cycleNextServer()">Probar otra fuente</button>
-              <button type="button" class="btn btn-sm btn-active" onclick="toggleHtml5Loader(true)">Usar URL directa &lt;video&gt;</button>
-            </div>
-          </div>
-
-          <!-- DIRECT VIDEO / LOCAL FILE LOADER -->
-          <div id="html5-loader" class="html5-loader hidden">
-            <input
-              id="direct-stream-input"
-              type="url"
-              aria-label="URL directa de vídeo .mp4 o .m3u8"
-              placeholder="Pega una URL directa (.mp4 o .m3u8) para reproducir sin anuncios..."
-            />
-            <button type="button" class="btn btn-sm btn-active" onclick="loadManualStreamUrl()">Reproducir URL</button>
-            <button type="button" class="btn btn-sm" onclick="document.getElementById('local-video-input').click()">Abrir vídeo local</button>
-            <input id="local-video-input" type="file" accept="video/*,.mp4,.webm,.mkv,.m3u8" class="hidden" onchange="handleLocalVideoFile(event)" />
-            <button type="button" class="btn btn-sm" onclick="toggleHtml5Loader(false)">Cerrar</button>
-          </div>
 
           <!-- WATCH2TOGETHER SYNC BAR -->
           <div id="w2g-sync-bar" class="w2g-sync-bar hidden">
@@ -5239,7 +5209,6 @@
       document.getElementById('player-settings-popover')?.classList.add('hidden');
       document.getElementById('player-controls')?.classList.add('hidden');
       document.getElementById('player-top-bar')?.classList.add('hidden');
-      document.getElementById('player-fallback-bar')?.classList.add('hidden');
 
       destroyHls();
       const video = document.getElementById('native-video');
@@ -5248,13 +5217,6 @@
         video.removeAttribute('src');
         video.classList.add('hidden');
       }
-      const iframe = document.getElementById('anime-iframe');
-      if (iframe) {
-        iframe.onload = null;
-        iframe.src = 'about:blank';
-        iframe.classList.add('hidden');
-      }
-      document.getElementById('iframe-notice')?.classList.add('hidden');
       document.getElementById('episodes-grid').innerHTML = '';
       document.getElementById('ep-total-label').textContent = 'Episodios';
       document.getElementById('detail-related-wrap')?.classList.add('hidden');
@@ -5508,7 +5470,7 @@
     }
 
     /* =========================================================================
-       6. EPISODIO Y REPRODUCTOR HÍBRIDO (<video> HTML5 PRIORITARIO + <iframe>)
+       6. EPISODIO Y REPRODUCTOR PROPIO (<video> HTML5 DIRECTO SIN IFRAMES)
        ========================================================================= */
     function pickBestTrackIndex(tracks, preferredQuality = 'auto') {
       if (!Array.isArray(tracks) || !tracks.length) return -1;
@@ -5596,20 +5558,22 @@
         }
 
         const rawTracks = Array.isArray(resData?.tracks) ? resData.tracks : [];
-        let sources = rawTracks.map((t, idx) => ({
-          id: t.id || `track-${idx}`,
-          label: `${t.provider || 'Stream'} (${t.quality || 'Auto'})`,
-          audio: t.audio || 'jp-sub',
-          provider: t.provider || 'Directo',
-          quality: t.quality || 'Auto',
-          kind: t.kind || (t.isDirect ? 'mp4' : 'iframe'),
-          url: t.streamUrl || t.rawUrl,
-          rawUrl: t.rawUrl || t.streamUrl,
-          mode: t.isDirect ? 'video' : 'iframe',
-          isDirect: Boolean(t.isDirect)
-        })).filter(s => Boolean(s.url));
+        let sources = rawTracks
+          .filter(t => Boolean(t?.isDirect) && (t?.kind === 'mp4' || t?.kind === 'hls'))
+          .map((t, idx) => ({
+            id: t.id || `track-${idx}`,
+            label: `${getAudioLabel(t.audio || 'jp-sub')} (${t.quality || 'Auto'})`,
+            audio: t.audio || 'jp-sub',
+            quality: t.quality || 'Auto',
+            kind: t.kind === 'hls' ? 'hls' : 'mp4',
+            url: t.streamUrl || t.rawUrl,
+            rawUrl: t.rawUrl || t.streamUrl,
+            mode: 'video',
+            isDirect: true
+          }))
+          .filter(s => Boolean(s.url));
 
-        // Respaldo si el extractor unificado no devolvió pistas
+        // Respaldo solo de descargas directas MP4/HLS si la resolución principal no devolvió pistas
         if (!sources.length) {
           const legacyRes = await apiRequest(
             `/api/anime/${encodeURIComponent(state.currentSlug)}/${encodeURIComponent(episodeNumber)}`,
@@ -5618,17 +5582,15 @@
           if (loadId !== state.activeLoadId) return;
           const epData = legacyRes?.data || {};
           state.currentEpisodeData = epData;
-          const embeds = Array.isArray(epData.embeds) ? epData.embeds : [];
           const downloads = Array.isArray(epData.downloads) ? epData.downloads : [];
           downloads.forEach((dl, i) => {
             const cleanUrl = NET.sanitizeHttpUrl(dl?.url, false);
             if (cleanUrl && isDirectVideoUrl(cleanUrl)) {
               sources.push({
                 id: `dl-${i}`,
-                label: `${dl.name || 'Directo'} (HD)`,
+                label: 'Directo (HD)',
                 audio: 'jp-sub',
-                provider: dl.name || 'Directo',
-                quality: 'HD',
+                quality: '720p',
                 kind: isHlsUrl(cleanUrl) ? 'hls' : 'mp4',
                 url: cleanUrl,
                 rawUrl: cleanUrl,
@@ -5636,23 +5598,6 @@
                 isDirect: true
               });
             }
-          });
-          embeds.forEach((emb, i) => {
-            const cleanUrl = NET.sanitizeHttpUrl(emb?.url, false);
-            if (!cleanUrl) return;
-            const direct = isDirectVideoUrl(cleanUrl);
-            sources.push({
-              id: `emb-${i}`,
-              label: `${emb.name || 'Respaldo'} (${emb.type || 'SUB'})`,
-              audio: /lat/i.test(emb.type || '') ? 'es-lat' : /cast/i.test(emb.type || '') ? 'es-cast' : 'jp-sub',
-              provider: emb.name || 'Respaldo',
-              quality: 'Auto',
-              kind: direct ? (isHlsUrl(cleanUrl) ? 'hls' : 'mp4') : 'iframe',
-              url: cleanUrl,
-              rawUrl: cleanUrl,
-              mode: direct ? 'video' : 'iframe',
-              isDirect: direct
-            });
           });
         }
 
@@ -5925,7 +5870,7 @@
       const src = getActiveSourceObj();
       if (topTitleEl) topTitleEl.textContent = `${title} · Episodio ${ep}`;
       if (topBadgeEl) {
-        topBadgeEl.textContent = src?.isDirect ? `${getAudioLabel(src.audio)} · ${getCurrentQualityLabel()}` : 'RESPALDO';
+        topBadgeEl.textContent = src ? `${getAudioLabel(src.audio)} · ${getCurrentQualityLabel()}` : 'BY_MONTA HD';
       }
     }
 
@@ -5939,85 +5884,78 @@
 
     function renderServersBar() {
       updateEpisodeSummaryBar();
-      const fbBar = document.getElementById('player-fallback-bar');
-      const fbText = document.getElementById('player-fallback-text');
-      const src = getActiveSourceObj();
-      if (fbBar && fbText) {
-        if (src && !src.isDirect) {
-          fbBar.classList.remove('hidden');
-          fbText.textContent = `Fuente de respaldo activa (${src.provider || src.label})`;
-        } else {
-          fbBar.classList.add('hidden');
-        }
-      }
       if (state.settingsOpen) renderPlayerSettingsPopover();
     }
 
     function renderDownloadsBar() {}
 
     function getActiveSourceObj() {
-      if (state.activeServerGroup === 'AR' && state.activeArSourceIdx >= 0) {
-        return state.arSources[state.activeArSourceIdx] || null;
-      }
-      if (state.activeServerGroup === 'HD' && state.activeHdSourceIdx >= 0) {
-        return state.hdSources[state.activeHdSourceIdx] || null;
-      }
       return state.sources[state.activeSourceIdx] || null;
     }
 
-    function cycleNextServer() {
-      if (window.BYMONTA_MEMBERSHIP && !window.BYMONTA_MEMBERSHIP.isUnlimited()) {
-        openPremiumModal('Todos los episodios y streams están bloqueados hasta introducir un código VIP.');
-        return;
+    function showDirectStreamUnavailable(msg) {
+      destroyHls();
+      const video = document.getElementById('native-video');
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.classList.add('hidden');
       }
-      if (!state.sources.length || state.sources.length <= 1) {
-        showToast('No hay otra fuente disponible para este episodio');
-        return;
-      }
-      state.activeServerGroup = 'ES';
-      state.activeSourceIdx = (state.activeSourceIdx + 1) % state.sources.length;
-      renderServersBar();
-      playActiveSource();
-    }
+      document.getElementById('player-controls')?.classList.add('hidden');
+      document.getElementById('player-top-bar')?.classList.add('hidden');
+      closePlayerSettings();
 
-    function toggleHtml5Loader(forceShow) {
-      const el = document.getElementById('html5-loader');
-      if (!el) return;
-      if (typeof forceShow === 'boolean') {
-        el.classList.toggle('hidden', !forceShow);
-      } else {
-        el.classList.toggle('hidden');
+      const overlay = document.getElementById('player-overlay');
+      const spinner = document.getElementById('overlay-spinner');
+      const msgEl = document.getElementById('overlay-msg');
+      const actions = document.getElementById('overlay-actions');
+      if (!overlay) return;
+
+      overlay.classList.remove('hidden');
+      spinner?.classList.add('hidden');
+      if (msgEl) {
+        msgEl.textContent = msg || 'No se pudo extraer un stream directo para este episodio en este momento.';
+      }
+      if (actions) {
+        actions.innerHTML = '';
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-sm btn-primary';
+        retryBtn.textContent = 'Reintentar';
+        retryBtn.onclick = () => loadEpisode(state.currentEpisodeNumber || 1, true);
+        actions.appendChild(retryBtn);
+
+        const eps = Array.isArray(state.currentAnime?.episodes) ? state.currentAnime.episodes : [];
+        const hasNext = eps.some(e => Number(e?.number) > Number(state.currentEpisodeNumber || 1));
+        if (hasNext) {
+          const nextBtn = document.createElement('button');
+          nextBtn.type = 'button';
+          nextBtn.className = 'btn btn-sm';
+          nextBtn.textContent = 'Siguiente episodio ›';
+          nextBtn.onclick = () => stepEpisode(1);
+          actions.appendChild(nextBtn);
+        }
+        actions.classList.remove('hidden');
       }
     }
 
     function playActiveSource() {
-      const activeGrp = state.activeServerGroup || 'ES';
-      if (window.BYMONTA_MEMBERSHIP && !window.BYMONTA_MEMBERSHIP.canUseServer(activeGrp)) {
+      if (window.BYMONTA_MEMBERSHIP && !window.BYMONTA_MEMBERSHIP.isUnlimited()) {
         stopPlayerPlayback();
         showPlayerPaywall('Todos los episodios y streams directos sin anuncios están bloqueados hasta introducir un código VIP.');
         return;
       }
 
       const src = getActiveSourceObj();
-      const overlay = document.getElementById('player-overlay');
-
       updateNowPlayingLabel();
       updateEpisodeSummaryBar();
 
-      if (!src) {
-        if (overlay) {
-          overlay.classList.remove('hidden');
-          document.getElementById('overlay-spinner')?.classList.add('hidden');
-          document.getElementById('overlay-msg').textContent = 'No se encontró ningún stream disponible para este episodio.';
-        }
+      if (!src || !src.isDirect) {
+        showDirectStreamUnavailable('Este episodio no devolvió un vídeo directo reproducible en este momento.');
         return;
       }
 
-      if (src.mode === 'video') {
-        playInNativeVideo(src.url);
-      } else {
-        playInIframe(src.url);
-      }
+      playInNativeVideo(src.url);
     }
 
     function formatMMSS(totalSec) {
@@ -6284,14 +6222,11 @@
       }
 
       if (view === 'audio') {
-        const audioChoices = state.availableAudios.length
+        const audioChoices = (state.availableAudios.length
           ? state.availableAudios
-          : [
-              { id: 'jp-sub', label: 'Japonés (Original)', available: true },
-              { id: 'es-lat', label: 'Español Latino', available: false },
-              { id: 'es-cast', label: 'Castellano', available: false },
-              { id: 'ar', label: 'Árabe', available: false }
-            ];
+          : [{ id: 'jp-sub', label: 'Japonés (Original)', available: true, directCount: 1 }]
+        ).filter(a => a.available || a.id === 'jp-sub' || a.id === state.selectedAudio);
+
         audioChoices.forEach(a => {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -6299,17 +6234,21 @@
           const canPlay = a.available !== false;
           btn.className = `pset-item ${active ? 'is-selected' : ''}`;
           btn.disabled = !canPlay && !active;
-          const badge = !canPlay
-            ? 'No disponible'
-            : a.directCount
-              ? 'Directo HD'
-              : 'Disponible';
+          const badge = !canPlay ? 'No disponible' : 'Disponible';
           btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(a.label || getAudioLabel(a.id))}</span><span class="pset-val">${escapeHtml(badge)}</span>`;
           if (canPlay) {
             btn.onclick = () => switchAudioTrack(a.id);
           }
           pop.appendChild(btn);
         });
+
+        const hasDubs = audioChoices.some(a => a.id !== 'jp-sub' && a.available);
+        if (!hasDubs) {
+          const note = document.createElement('div');
+          note.className = 'pset-sync-row';
+          note.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);">Este episodio solo tiene audio original disponible.</span>`;
+          pop.appendChild(note);
+        }
         return;
       }
 
@@ -6323,16 +6262,19 @@
           autoBtn.onclick = () => switchQualityOption('Auto', -1);
           pop.appendChild(autoBtn);
 
+          const seenHls = new Set();
           [...state.hlsInstance.levels]
             .map((lvl, idx) => ({ idx, h: lvl.height || 0 }))
             .sort((a, b) => b.h - a.h)
             .forEach(({ idx, h }) => {
               const lbl = h ? `${h}p` : `Nivel ${idx + 1}`;
+              if (seenHls.has(lbl)) return;
+              seenHls.add(lbl);
               const active = state.hlsInstance.currentLevel === idx;
               const btn = document.createElement('button');
               btn.type = 'button';
               btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-              btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(lbl)}</span><span class="pset-val">Directo</span>`;
+              btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(lbl)}</span><span class="pset-val">${h >= 720 ? 'HD' : 'SD'}</span>`;
               btn.onclick = () => switchQualityOption(lbl, idx);
               pop.appendChild(btn);
             });
@@ -6340,8 +6282,7 @@
         }
 
         const directSources = state.sources.filter(s => s.isDirect);
-        const list = directSources.length ? directSources : state.sources;
-        if (!list.length) {
+        if (!directSources.length) {
           const emptyBtn = document.createElement('button');
           emptyBtn.type = 'button';
           emptyBtn.className = 'pset-item is-selected';
@@ -6350,22 +6291,34 @@
           return;
         }
 
-        list.forEach((srcItem, idx) => {
-          const realIdx = state.sources.indexOf(srcItem);
-          const active = realIdx === state.activeSourceIdx;
+        // Deduplicate cleanly by resolution without displaying external provider/source names
+        const uniqueByQuality = [];
+        const seenQ = new Set();
+        directSources.forEach((srcItem) => {
           const qLabel = srcItem.quality || 'Auto';
-          const kindBadge = srcItem.kind === 'hls' ? 'HLS' : 'MP4';
+          const qKey = qLabel.toLowerCase();
+          if (seenQ.has(qKey)) return;
+          seenQ.add(qKey);
+          uniqueByQuality.push({ qLabel, srcItem });
+        });
+
+        const activeSrc = getActiveSourceObj();
+        const activeQKey = String(activeSrc?.quality || 'Auto').toLowerCase();
+
+        uniqueByQuality.forEach(({ qLabel, srcItem }) => {
+          const realIdx = state.sources.indexOf(srcItem);
+          const active = qLabel.toLowerCase() === activeQKey;
+          const badge = qLabel.includes('1080') ? 'Full HD' : qLabel.includes('720') ? 'HD' : srcItem.kind === 'hls' ? 'HLS' : 'MP4';
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-          btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(qLabel)} · ${escapeHtml(srcItem.provider || `Fuente ${idx + 1}`)}</span><span class="pset-val">${escapeHtml(kindBadge)}</span>`;
+          btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(qLabel)}</span><span class="pset-val">${escapeHtml(badge)}</span>`;
           btn.onclick = () => {
             const video = document.getElementById('native-video');
             if (video && !video.classList.contains('hidden') && video.currentTime > 1) {
               state.pendingResumeSeconds = Math.floor(video.currentTime);
             }
             state.selectedQuality = qLabel;
-            state.activeServerGroup = 'ES';
             state.activeSourceIdx = realIdx >= 0 ? realIdx : 0;
             renderServersBar();
             playActiveSource();
@@ -6611,79 +6564,6 @@
       });
     }
 
-    function playInIframe(rawUrl) {
-      const url = NET.sanitizeHttpUrl(rawUrl, false);
-      const video = document.getElementById('native-video');
-      const iframe = document.getElementById('anime-iframe');
-      const overlay = document.getElementById('player-overlay');
-      const spinner = document.getElementById('overlay-spinner');
-      const actions = document.getElementById('overlay-actions');
-      const notice = document.getElementById('iframe-notice');
-
-      document.getElementById('player-controls')?.classList.add('hidden');
-      document.getElementById('player-top-bar')?.classList.add('hidden');
-      closePlayerSettings();
-
-      destroyHls();
-      video.pause();
-      video.removeAttribute('src');
-      video.classList.add('hidden');
-
-      clearTimeout(state.overlayTimer);
-      if (!url) {
-        overlay.classList.remove('hidden');
-        document.getElementById('overlay-msg').textContent = 'Fuente de respaldo no válida.';
-        return;
-      }
-
-      notice.classList.remove('hidden');
-      const extLink = document.getElementById('open-embed-external');
-      if (extLink) extLink.href = url;
-
-      if (NET.re.blockedEmbed && NET.re.blockedEmbed.test(url)) {
-        iframe.onload = null;
-        iframe.src = 'about:blank';
-        iframe.classList.add('hidden');
-        if (spinner) spinner.classList.add('hidden');
-        overlay.classList.remove('hidden');
-        document.getElementById('overlay-msg').textContent =
-          'Este proveedor bloqueó el embed directo.';
-        if (actions) {
-          actions.innerHTML = '';
-          if (state.sources.length > 1) {
-            const nextBtn = document.createElement('button');
-            nextBtn.type = 'button';
-            nextBtn.className = 'btn btn-sm btn-primary';
-            nextBtn.textContent = 'Probar otra fuente';
-            nextBtn.onclick = () => cycleNextServer();
-            actions.appendChild(nextBtn);
-          }
-          const openBtn = document.createElement('a');
-          openBtn.href = url;
-          openBtn.target = '_blank';
-          openBtn.rel = 'noopener noreferrer';
-          openBtn.className = 'btn btn-sm';
-          openBtn.textContent = 'Abrir en nueva pestaña';
-          actions.appendChild(openBtn);
-          actions.classList.remove('hidden');
-        }
-        return;
-      }
-
-      iframe.classList.remove('hidden');
-      if (spinner) spinner.classList.remove('hidden');
-      if (actions) { actions.classList.add('hidden'); actions.innerHTML = ''; }
-      overlay.classList.remove('hidden');
-      document.getElementById('overlay-msg').textContent = 'Cargando reproductor de respaldo...';
-
-      iframe.onload = () => {
-        clearTimeout(state.overlayTimer);
-        overlay.classList.add('hidden');
-      };
-      iframe.src = url;
-      state.overlayTimer = setTimeout(() => overlay.classList.add('hidden'), 1800);
-    }
-
     function destroyHls() {
       if (state.hlsInstance) {
         state.hlsInstance.destroy();
@@ -6716,25 +6596,24 @@
     async function playInNativeVideo(rawStreamUrl, triedProxy = false) {
       const streamUrl = NET.sanitizeHttpUrl(rawStreamUrl, true);
       const video = document.getElementById('native-video');
-      const iframe = document.getElementById('anime-iframe');
       const overlay = document.getElementById('player-overlay');
-      const notice = document.getElementById('iframe-notice');
+      const spinner = document.getElementById('overlay-spinner');
+      const actions = document.getElementById('overlay-actions');
 
       bindVideoListenersOnce();
-      iframe.src = 'about:blank';
-      iframe.classList.add('hidden');
-      notice.classList.add('hidden');
       video.classList.remove('hidden');
       document.getElementById('player-controls')?.classList.remove('hidden');
       document.getElementById('player-top-bar')?.classList.remove('hidden');
+      if (actions) { actions.classList.add('hidden'); actions.innerHTML = ''; }
+      if (spinner) spinner.classList.remove('hidden');
       overlay.classList.remove('hidden');
 
       if (!streamUrl) {
-        document.getElementById('overlay-msg').textContent = 'URL de vídeo no válida.';
+        showDirectStreamUnavailable('No se pudo obtener una pista de vídeo válida para este episodio.');
         return;
       }
 
-      document.getElementById('overlay-msg').textContent = 'Inicializando stream HD sin anuncios...';
+      document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HD sin anuncios...';
 
       destroyHls();
       const effectiveUrl = triedProxy
@@ -6772,9 +6651,7 @@
           playActiveSource();
           return;
         }
-        overlay.classList.remove('hidden');
-        document.getElementById('overlay-spinner')?.classList.add('hidden');
-        document.getElementById('overlay-msg').textContent = errMsg || 'No se pudo cargar este stream directamente.';
+        showDirectStreamUnavailable(errMsg || 'No se pudo reproducir el stream directo de este episodio.');
       };
 
       if (isHlsStream && typeof Hls !== 'undefined' && Hls.isSupported()) {
@@ -6791,13 +6668,13 @@
         hls.on(Hls.Events.LEVEL_SWITCHED, () => updateEpisodeSummaryBar());
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal) {
-            failOverToNextSource('No se pudo reproducir el stream HLS directamente.');
+            failOverToNextSource('No se pudo cargar este stream de vídeo en este momento.');
           }
         });
       } else {
         video.src = effectiveUrl;
         video.onloadeddata = () => markNativeReady();
-        video.onerror = () => failOverToNextSource('No se pudo cargar este stream en HTML5.');
+        video.onerror = () => failOverToNextSource('No se pudo reproducir este vídeo directamente.');
         if (!state.roomId || state.roomPlaying) {
           video.play().catch(() => {
             if (video.readyState >= 2) overlay.classList.add('hidden');
@@ -6814,25 +6691,6 @@
           showPlayerControls(true);
         }
       }, 11000);
-    }
-
-    function loadManualStreamUrl() {
-      const val = document.getElementById('direct-stream-input').value.trim();
-      if (!val) {
-        showToast('Introduce una URL .mp4 o .m3u8 válida');
-        return;
-      }
-      playInNativeVideo(val);
-      showToast('Reproduciendo stream directo en reproductor HTML5');
-    }
-
-    function handleLocalVideoFile(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const objUrl = URL.createObjectURL(file);
-      playInNativeVideo(objUrl);
-      showToast(`Reproduciendo archivo local: ${file.name}`);
-      e.target.value = '';
     }
 
     function updateNowPlayingLabel() {
@@ -6983,8 +6841,6 @@
         video.pause();
         video.removeAttribute('src');
       }
-      const iframe = document.getElementById('anime-iframe');
-      if (iframe) iframe.src = 'about:blank';
     }
 
     function switchTab(tab = 'home', opts = {}) {
@@ -7922,6 +7778,61 @@
       }
     }
 
+    async function removeHistoryItemBySlug(slug) {
+      if (!slug) return;
+      try {
+        const list = JSON.parse(localStorage.getItem(CONFIG.storageKey) || '[]')
+          .filter(x => x?.slug !== slug);
+        localStorage.setItem(CONFIG.storageKey, JSON.stringify(list));
+      } catch {}
+
+      if (isCloudAuthenticated() && window.BYMONTA_CLOUD?.removeHistoryItem) {
+        try {
+          await window.BYMONTA_CLOUD.removeHistoryItem(slug);
+        } catch {
+          showToast('Error al eliminar del historial en la nube');
+        }
+      }
+      renderContinueWatching();
+      showToast('Eliminado de Seguir viendo');
+    }
+
+    let clearContinueConfirmTimer = null;
+    async function handleClearContinueWatching(btnEl) {
+      if (!btnEl) return;
+      if (btnEl.dataset.confirmClear !== '1') {
+        btnEl.dataset.confirmClear = '1';
+        btnEl.textContent = '¿Confirmar vaciar?';
+        btnEl.classList.add('is-confirming');
+        clearTimeout(clearContinueConfirmTimer);
+        clearContinueConfirmTimer = setTimeout(() => {
+          btnEl.dataset.confirmClear = '';
+          btnEl.textContent = 'Vaciar lista';
+          btnEl.classList.remove('is-confirming');
+        }, 3500);
+        return;
+      }
+
+      clearTimeout(clearContinueConfirmTimer);
+      btnEl.dataset.confirmClear = '';
+      btnEl.textContent = 'Vaciar lista';
+      btnEl.classList.remove('is-confirming');
+
+      try {
+        localStorage.setItem(CONFIG.storageKey, '[]');
+      } catch {}
+
+      if (isCloudAuthenticated() && window.BYMONTA_CLOUD?.clearAllHistory) {
+        try {
+          await window.BYMONTA_CLOUD.clearAllHistory();
+        } catch {
+          showToast('Error al vaciar el historial en la nube');
+        }
+      }
+      renderContinueWatching();
+      showToast('Lista "Seguir viendo" vaciada');
+    }
+
     function renderContinueWatching() {
       const section = document.getElementById('continue-section');
       const grid = document.getElementById('continue-grid');
@@ -7945,25 +7856,43 @@
           ? window.BYMONTA_MEMBERSHIP.formatRemainingBadge(posSec, durSec)
           : `Cap. ${epNum}`;
 
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'continue-card';
-        btn.setAttribute('data-focusable', 'true');
-        btn.onclick = () => openAnimeBySlug(item.slug, epNum, false, {
+        const card = document.createElement('div');
+        card.className = 'continue-card';
+
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'continue-thumb-wrap';
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'continue-thumb-open';
+        openBtn.setAttribute('data-focusable', 'true');
+        openBtn.setAttribute('aria-label', `Seguir viendo ${item.title} episodio ${epNum}`);
+        openBtn.onclick = () => openAnimeBySlug(item.slug, epNum, false, {
           title: item.title,
           cover: item.cover,
           resumeSeconds: posSec
         });
-
-        const thumbWrap = document.createElement('div');
-        thumbWrap.className = 'continue-thumb-wrap';
         const img = createMediaImage(item.cover || '', item.title || 'Portada', false, { title: item.title, mode: 'landscape' });
-        thumbWrap.appendChild(img);
+        openBtn.appendChild(img);
+        thumbWrap.appendChild(openBtn);
 
         const badge = document.createElement('span');
         badge.className = 'continue-rem-badge';
         badge.textContent = badgeText;
         thumbWrap.appendChild(badge);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'continue-card-del';
+        delBtn.setAttribute('data-focusable', 'true');
+        delBtn.setAttribute('aria-label', `Quitar ${item.title} de Seguir viendo`);
+        delBtn.title = `Quitar ${item.title}`;
+        delBtn.textContent = '✕';
+        delBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          removeHistoryItemBySlug(item.slug);
+        };
+        thumbWrap.appendChild(delBtn);
 
         const track = document.createElement('div');
         track.className = 'continue-progress-track';
@@ -7980,9 +7909,9 @@
           <strong>E${epNum} · ${escapeHtml(item.title)}</strong>
           <span>${escapeHtml(timeLabel)}</span>
         `;
-        btn.appendChild(thumbWrap);
-        btn.appendChild(info);
-        grid.appendChild(btn);
+        card.appendChild(thumbWrap);
+        card.appendChild(info);
+        grid.appendChild(card);
       });
       prefetchCatalogArtwork(list);
     }

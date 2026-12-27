@@ -501,13 +501,13 @@ async function extractDirectStreamsFromEmbed(
     pushStream(srcM[1], lblM?.[1] || '', safeUrl);
   }
 
-  // 3) Sendvid / MP4Upload / YourUpload / JWPlayer / Voe direct variables (strict path match)
+  // 3) Sendvid / MP4Upload / YourUpload / JWPlayer / VidHide / Filemoon / Voe direct variables (strict path match)
   const explicitPatterns: RegExp[] = [
     /video_source\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
     /player\.src\(\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
     /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
     /\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
-    /["']?(?:file|hls|mp4|url|source)["']?\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi,
+    /["']?(?:file|hls|hls2|hls3|hls4|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi,
     /sources\s*\[\s*['"]hls['"]\s*\]\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
     /<meta[^>]+property=["']og:video(?::url)?["'][^>]+content=["'](https?:\/\/[^"']+)["']/gi,
   ];
@@ -774,7 +774,7 @@ async function resolveEpisodeForAllTracks(params: {
     .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
     .trim();
 
-  const cacheKey = `resolve:${cleanSlug}:${epNum}`;
+  const cacheKey = `resolve-direct-v2:${cleanSlug}:${epNum}`;
   let allTracks = !params.forceRefresh ? getCached<ResolvedTrack[]>(cacheKey) : null;
 
   if (!allTracks) {
@@ -966,7 +966,6 @@ async function resolveEpisodeForAllTracks(params: {
                 const iframes = [...epHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)].map(x => x[1]);
                 for (const u of iframes) addCand('Shahiid', u, 'ar');
                 if (!iframes.length && shId) {
-                  // check embedded server URLs in scripts
                   const urlRe = /(https?:\/\/(?:www\.)?(?:ok\.ru|sendvid\.com|mp4upload\.com|vidhide|streamwish|bkvideo)[^\s"'<>]+)/gi;
                   let um: RegExpExecArray | null;
                   while ((um = urlRe.exec(epHtml)) !== null) addCand('Shahiid', um[1], 'ar');
@@ -1002,27 +1001,13 @@ async function resolveEpisodeForAllTracks(params: {
 
     candidates.sort((a, b) => extractScore(b.url, b.name) - extractScore(a.url, a.name));
 
-    // Extract direct streams concurrently (cap top 20 candidates so resolution stays fast)
-    const topCandidates = candidates.slice(0, 20);
+    // Extract direct streams concurrently (cap top 24 candidates, zero iframe fallbacks)
+    const topCandidates = candidates.slice(0, 24);
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
-        const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
-        if (direct.length) return direct;
         if (isNonPlayableFileHost(c.url) || isBlockedEmbedHost(c.url)) return [];
-        // Last resort fallback entry (flagged isDirect: false) only if nothing direct extracted for that audio
-        return [
-          {
-            id: `emb-${Buffer.from(c.url).toString('base64url').slice(0, 12)}`,
-            audio: c.audio,
-            provider: c.name,
-            quality: 'Auto' as const,
-            kind: 'iframe' as const,
-            streamUrl: c.url,
-            rawUrl: c.url,
-            referer: c.url,
-            isDirect: false,
-          },
-        ];
+        const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
+        return direct.filter((d) => d.isDirect && (d.kind === 'mp4' || d.kind === 'hls'));
       })
     );
 
@@ -1035,7 +1020,6 @@ async function resolveEpisodeForAllTracks(params: {
 
     const qRank: Record<string, number> = { '1080p': 4, '720p': 3, Auto: 2, '480p': 1 };
     allTracks = [...dedup.values()].sort((a, b) => {
-      if (a.isDirect !== b.isDirect) return a.isDirect ? -1 : 1;
       const qa = qRank[a.quality] || 0;
       const qb = qRank[b.quality] || 0;
       if (qa !== qb) return qb - qa;
@@ -1057,13 +1041,12 @@ async function resolveEpisodeForAllTracks(params: {
 
   const audioOrder: AudioLangId[] = ['jp-sub', 'es-lat', 'es-cast', 'ar'];
   const availableAudios = audioOrder.map((id) => {
-    const matching = allTracks.filter((t) => t.audio === id);
-    const directCount = matching.filter((t) => t.isDirect).length;
+    const matching = allTracks.filter((t) => t.audio === id && t.isDirect);
     return {
       id,
       label: audioLabels[id],
       count: matching.length,
-      directCount,
+      directCount: matching.length,
       available: matching.length > 0,
     };
   });
@@ -1074,14 +1057,11 @@ async function resolveEpisodeForAllTracks(params: {
   if (params.requestedAudio === 'auto') {
     const preferred =
       availableAudios.find((a) => a.id === 'jp-sub' && a.directCount > 0) ||
-      availableAudios.find((a) => a.directCount > 0) ||
-      availableAudios.find((a) => a.available);
+      availableAudios.find((a) => a.directCount > 0);
     if (preferred) activeAudio = preferred.id;
   }
 
-  const filtered = allTracks.filter((t) => t.audio === activeAudio);
-  const directForAudio = filtered.filter((t) => t.isDirect);
-  const tracksForAudio = directForAudio.length ? directForAudio : filtered;
+  const tracksForAudio = allTracks.filter((t) => t.audio === activeAudio && t.isDirect);
 
   return {
     slug: cleanSlug,
