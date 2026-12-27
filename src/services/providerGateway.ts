@@ -39,6 +39,9 @@ export function sanitizeHttpUrl(rawUrl: unknown, allowBlob = false): string {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 2048) return '';
   if (allowBlob && trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('/api/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
@@ -85,7 +88,7 @@ const REGEX_PATTERNS = Object.freeze({
   skipEmbed: new RegExp(escRe(G.skipEmbed), 'i'),
 });
 
-function fetchJsonFast(url: string, timeoutMs = 3800, noStore = false): Promise<unknown> {
+function fetchJsonFast(url: string, timeoutMs = 6500, noStore = false): Promise<unknown> {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   const opts: RequestInit = {
@@ -100,45 +103,9 @@ function fetchJsonFast(url: string, timeoutMs = 3800, noStore = false): Promise<
   });
 }
 
-function hedgedGet(targetUrl: string, noStore = false): Promise<unknown> {
-  const proxyUrl = `${G.proxy}/?url=${encodeURIComponent(targetUrl)}`;
-  const pProxy = fetchJsonFast(proxyUrl, 3800, noStore);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let errs = 0;
-    let pDirect: Promise<unknown> | null = null;
-    const done = (data: unknown) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(hedge);
-        resolve(data);
-      }
-    };
-    const fail = (err: unknown) => {
-      errs++;
-      if (!settled && errs >= 2) reject(err);
-    };
-    const hedge = setTimeout(() => {
-      if (!settled && !pDirect) {
-        pDirect = fetchJsonFast(targetUrl, 3800, noStore);
-        pDirect.then(done).catch(fail);
-      }
-    }, 120);
-
-    pProxy.then(done).catch((e) => {
-      if (!pDirect) {
-        clearTimeout(hedge);
-        pDirect = fetchJsonFast(targetUrl, 3800, noStore);
-        pDirect.then(done).catch(fail);
-      } else {
-        fail(e);
-      }
-    });
-  });
-}
-
 export const PROVIDER_NET = Object.freeze({
-  apiUrl: G.api,
+  apiUrl: '',
+  fallbackApiUrl: G.api,
   proxyUrl: G.proxy,
   catSite: G.catSite,
   ar1: G.ar1,
@@ -146,7 +113,8 @@ export const PROVIDER_NET = Object.freeze({
   hd1: G.hd1,
   hd2: G.hd2,
   hd3: G.hd3,
-  meta: G.meta,
+  meta: '/api/anilist',
+  remoteMeta: G.meta,
   arm: G.arm,
   subs: G.subs,
   re: REGEX_PATTERNS,
@@ -169,13 +137,15 @@ if (typeof window !== 'undefined') {
   window.__BYMONTA_NET__ = PROVIDER_NET;
   if (!window.__BYMONTA_PREFETCH__) {
     window.__BYMONTA_PREFETCH__ = {
-      latest: hedgedGet(`${G.api}/api/list/latest-episodes`, true).catch(() => null),
-      latestReleases: hedgedGet(
-        `${G.api}/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=latest_released&page=1`)}`,
+      latest: fetchJsonFast('/api/list/latest-episodes', 6500, true).catch(() => null),
+      latestReleases: fetchJsonFast(
+        `/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=latest_released&page=1`)}`,
+        6500,
         true
       ).catch(() => null),
-      popular: hedgedGet(
-        `${G.api}/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=popular&page=1`)}`,
+      popular: fetchJsonFast(
+        `/api/search/by-url?url=${encodeURIComponent(`${G.catSite}/catalogo?order=popular&page=1`)}`,
+        6500,
         false
       ).catch(() => null),
     };

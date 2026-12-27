@@ -45,8 +45,14 @@ export interface MembershipState {
 
 const CODE_SALT = 'BYMONTA_SALT_2026::';
 const OWNER_DIGEST_HEX = 'b02f4bcb48055ce04ba2c3fcaae7851a20164c26de303d50877c5de9ec166e63';
-const VIP_DIGEST_HEX = '30c129e5da8c49e1a479e12df5ef732bd9431f2dc3784bf380ce6bb6f82fbcf1';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const OWNER_EMAILS = ['ossoss123w@gmail.com', 'ouhachlaf@gmail.com'] as const;
+
+export function isOwnerEmail(email: string | null | undefined): boolean {
+  const norm = String(email || '').trim().toLowerCase();
+  return (OWNER_EMAILS as readonly string[]).includes(norm);
+}
 
 export function normalizeVipCode(rawCode: string): string {
   return String(rawCode || '').trim().toUpperCase();
@@ -138,9 +144,6 @@ export async function verifyVipCode(
   const hex = await sha256CodeDigest(cleaned);
   if (hex === OWNER_DIGEST_HEX) {
     return { valid: true, tier: 'owner', label: 'Propietario Ilimitado' };
-  }
-  if (hex === VIP_DIGEST_HEX) {
-    return { valid: true, tier: 'premium', label: 'Mega Fan VIP' };
   }
   return { valid: false, tier: 'free', label: '' };
 }

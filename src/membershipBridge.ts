@@ -7,6 +7,7 @@ import {
   formatRemainingBadge,
   FREE_LIMITS,
   getTodayKey,
+  isOwnerEmail,
   isUnlimitedTier,
   normalizeMembershipForToday,
   PREMIUM_PLANS,
@@ -20,7 +21,6 @@ import {
 const STORAGE_PREFIX = 'bymonta_membership_v2_';
 const HASH_PREFIX = 'bymonta_membership_hash_v2_';
 const PREVIEW_FREE_KEY = 'bymonta_owner_preview_free_v1';
-const OWNER_EMAIL = 'ossoss123w@gmail.com';
 
 export interface OwnerCodeRecord {
   codeHash: string;
@@ -229,8 +229,7 @@ function mergeWithCloudEntitlement(): void {
   const ent = cloudSnap.entitlement;
   const today = getTodayKey();
   const next = normalizeMembershipForToday(currentState);
-  const isOwnerAccount =
-    String(user.email || '').trim().toLowerCase() === OWNER_EMAIL;
+  const isOwnerAccount = isOwnerEmail(user.email);
 
   if (ent) {
     const cloudTier: PlanTier =

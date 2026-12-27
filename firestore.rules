@@ -26,7 +26,7 @@ service cloud.firestore {
     }
 
     function isVerifiedAdminEmail() {
-      return isSignedIn() && request.auth.token.email == 'ossoss123w@gmail.com';
+      return isSignedIn() && (request.auth.token.email in ['ossoss123w@gmail.com', 'ouhachlaf@gmail.com']);
     }
 
     function isValidId(id) {
@@ -125,8 +125,7 @@ service cloud.firestore {
           data.plan == 'free'
           || (data.plan == 'owner' && (isVerifiedAdminEmail() || data.codeHash == 'b02f4bcb48055ce04ba2c3fcaae7851a20164c26de303d50877c5de9ec166e63'))
           || (data.plan == 'premium' && (
-            data.codeHash == '30c129e5da8c49e1a479e12df5ef732bd9431f2dc3784bf380ce6bb6f82fbcf1'
-            || isActiveDynamicVipHash(data.codeHash)
+            isActiveDynamicVipHash(data.codeHash)
             || (resource != null && existing().plan == 'premium' && data.codeHash == existing().codeHash)
           ))
         )

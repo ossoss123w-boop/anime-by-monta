@@ -8,12 +8,13 @@ import {
   createDefaultMembershipState,
   formatRemainingBadge,
   generateVipCodeCandidate,
+  isOwnerEmail,
   normalizeMembershipForToday,
   sha256CodeDigest,
   verifyVipCode,
 } from './membershipCore';
 
-test('verifyVipCode validates Owner and VIP codes via SHA-256 without storing plaintext secrets', async () => {
+test('verifyVipCode validates Owner code via SHA-256 and rejects retired static shared VIP codes', async () => {
   const ownerRes = await verifyVipCode('  monta-owner-2026-vip  ');
   assert.deepEqual(ownerRes, {
     valid: true,
@@ -21,15 +22,19 @@ test('verifyVipCode validates Owner and VIP codes via SHA-256 without storing pl
     label: 'Propietario Ilimitado',
   });
 
-  const vipRes = await verifyVipCode('BYMONTA-VIP-30D');
-  assert.deepEqual(vipRes, {
-    valid: true,
-    tier: 'premium',
-    label: 'Mega Fan VIP',
+  const retiredStaticVip = await verifyVipCode('BYMONTA-VIP-30D');
+  assert.deepEqual(retiredStaticVip, {
+    valid: false,
+    tier: 'free',
+    label: '',
   });
 
   const badRes = await verifyVipCode('FAKE-CODE-123');
   assert.deepEqual(badRes, { valid: false, tier: 'free', label: '' });
+
+  assert.equal(isOwnerEmail('ossoss123w@gmail.com'), true);
+  assert.equal(isOwnerEmail('Ouhachlaf@gmail.com'), true);
+  assert.equal(isOwnerEmail('user@example.com'), false);
 });
 
 test('generateVipCodeCandidate builds valid SHA-256 hashable VIP codes', async () => {

@@ -35,6 +35,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 import {
   generateVipCodeCandidate,
   getTodayKey,
+  isOwnerEmail,
   normalizeVipCode,
   sha256CodeDigest,
 } from './utils/membershipCore';
@@ -1545,7 +1546,7 @@ function attachUserListeners(user: User): void {
     );
   };
 
-  if (user.email === 'ossoss123w@gmail.com') {
+  if (isOwnerEmail(user.email)) {
     attachOwnerCodesListener();
   }
 
@@ -1568,7 +1569,7 @@ function attachUserListeners(user: User): void {
         roomsCreatedToday: Number(d.roomsCreatedToday) || 0,
         unlockedAtMs: Number(d.unlockedAtMs) || 0,
       };
-      if (plan === 'owner' || user.email === 'ossoss123w@gmail.com') {
+      if (plan === 'owner' || isOwnerEmail(user.email)) {
         attachOwnerCodesListener();
       }
       notifyListeners();
