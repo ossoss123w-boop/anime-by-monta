@@ -284,32 +284,54 @@ async function fetchTextWithMeta(
 
   let lastStatus = 0;
   let lastErr = '';
+  let skipProxyRetry = false;
 
   try {
     const res = await fetchWithTimeout(safe, { headers: reqHeaders }, timeoutMs);
     lastStatus = res.status;
     if (res.ok) {
       const text = await res.text();
-      if (text && !/Just a moment\.\.\.|cf-browser-verification|Attention Required! \| Cloudflare/i.test(text.slice(0, 1400))) {
+      const head = text.slice(0, 1600);
+      if (text && !/Just a moment\.\.\.|cf-browser-verification|Attention Required! \| Cloudflare|title>DDoS-Guard<\/title>/i.test(head)) {
         return { ok: true, status: res.status, text, finalUrl: res.url || safe };
       }
-      lastErr = 'Cloudflare anti-bot';
+      lastErr = /DDoS-Guard/i.test(head) ? 'DDoS-Guard anti-bot' : 'Cloudflare anti-bot';
+      skipProxyRetry = true;
     } else {
       lastErr = `HTTP ${res.status}`;
+      // Never burn extra timeout retrying dead origins, SSL errors, or 404s through kuro-proxy
+      if (res.status === 404 || res.status === 410 || res.status === 522 || res.status === 525 || res.status === 526) {
+        skipProxyRetry = true;
+      } else if (res.status === 403) {
+        const body = await res.text().catch(() => '');
+        const head = body.slice(0, 1400);
+        if (/DDoS-Guard/i.test(head)) {
+          lastErr = 'HTTP 403 DDoS-Guard';
+          skipProxyRetry = true;
+        } else if (/Just a moment\.\.\.|cf-browser-verification|Attention Required!/i.test(head)) {
+          lastErr = 'HTTP 403 Cloudflare';
+          skipProxyRetry = true;
+        }
+      }
     }
   } catch (err) {
     lastErr = (err as Error)?.name === 'AbortError' ? 'timeout' : (err as Error)?.message || 'network';
+    if (lastErr === 'timeout') skipProxyRetry = true;
   }
 
-  // Fallback via kuro-proxy when direct origin blocks or times out
+  if (skipProxyRetry) {
+    return { ok: false, status: lastStatus, text: '', finalUrl: safe, error: lastErr };
+  }
+
+  // Fallback via kuro-proxy only for transient/CORS/403 non-challenge errors
   try {
     const proxyRes = await fetchWithTimeout(
       `${UPSTREAM.proxy}/?url=${encodeURIComponent(safe)}`,
       { headers: { 'User-Agent': BROWSER_UA, Accept: '*/*' } },
-      timeoutMs
+      Math.min(timeoutMs, 4500)
     );
     const proxyTxt = await proxyRes.text();
-    if (proxyRes.ok && proxyTxt && !/Just a moment\.\.\.|cf-browser-verification/i.test(proxyTxt.slice(0, 1200))) {
+    if (proxyRes.ok && proxyTxt && !/Just a moment\.\.\.|cf-browser-verification|title>DDoS-Guard<\/title>/i.test(proxyTxt.slice(0, 1400))) {
       return { ok: true, status: proxyRes.status, text: proxyTxt, finalUrl: safe };
     }
     return { ok: false, status: proxyRes.status || lastStatus, text: '', finalUrl: safe, error: lastErr || `HTTP ${proxyRes.status}` };
@@ -546,9 +568,102 @@ export function isHevcOrUnsupportedCodecHint(text: string): boolean {
 export function inferCodecHint(text: string): 'h264' | 'av1' | 'hevc' | 'unknown' {
   const s = String(text || '').toLowerCase();
   if (isHevcOrUnsupportedCodecHint(s)) return 'hevc';
-  if (/(?:^|[^a-z0-9])(av01|av1)(?:[^a-z0-9]|$)/i.test(s)) return 'av1';
-  if (/(?:^|[^a-z0-9])(avc1|h\.?264|x264|h264)(?:[^a-z0-9]|$)/i.test(s)) return 'h264';
+  if (/(?:^|[^a-z0-9])(av01|av1c|av1)(?:[^a-z0-9]|$)/i.test(s)) return 'av1';
+  if (/(?:^|[^a-z0-9])(avc1|avc3|avcc|h\.?264|x264|h264)(?:[^a-z0-9]|$)/i.test(s)) return 'h264';
   return 'unknown';
+}
+
+export function detectCodecFromBinaryBytes(bytes: Uint8Array): 'h264' | 'av1' | 'hevc' | 'unknown' {
+  if (!bytes || bytes.length < 16) return 'unknown';
+  const ascii = new TextDecoder('latin1').decode(bytes);
+  if (ascii.includes('hvc1') || ascii.includes('hev1') || ascii.includes('hvcC')) return 'hevc';
+  if (ascii.includes('avc1') || ascii.includes('avc3') || ascii.includes('avcC')) return 'h264';
+  if (ascii.includes('av01') || ascii.includes('av1C')) return 'av1';
+  return 'unknown';
+}
+
+async function probeStreamCodec(track: ResolvedTrack): Promise<'h264' | 'av1' | 'hevc' | 'unknown' | 'dead'> {
+  if (track.codecHint === 'hevc') return 'hevc';
+  const reqHeaders: Record<string, string> = {
+    'User-Agent': BROWSER_UA,
+    Referer: track.referer || new URL(track.rawUrl).origin + '/',
+    Accept: '*/*',
+  };
+
+  try {
+    if (track.kind === 'mp4') {
+      if (track.codecHint === 'h264') return 'h264';
+      const res = await fetchWithTimeout(track.rawUrl, { headers: { ...reqHeaders, Range: 'bytes=0-65535' } }, 2800);
+      if (!res.ok && res.status !== 206) {
+        return res.status === 404 || res.status === 410 || res.status >= 500 ? 'dead' : track.codecHint;
+      }
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const detected = detectCodecFromBinaryBytes(buf);
+      return detected !== 'unknown' ? detected : track.codecHint;
+    }
+
+    // HLS: inspect playlist CODECS="..." or #EXT-X-MAP init segment AND confirm first segment is reachable
+    const res = await fetchWithTimeout(track.rawUrl, { headers: reqHeaders }, 2800);
+    if (!res.ok) {
+      return res.status === 404 || res.status === 410 || res.status >= 500 ? 'dead' : track.codecHint;
+    }
+    const baseUrl = res.url || track.rawUrl;
+    const text = await res.text();
+    if (!text.includes('#EXTM3U')) return 'dead';
+
+    let detected: 'h264' | 'av1' | 'hevc' | 'unknown' = track.codecHint;
+    const codecMatches = [...text.matchAll(/CODECS=["']([^"']+)["']/gi)].map((m) => m[1]);
+    if (codecMatches.length) {
+      if (codecMatches.some((c) => /avc1|avc3/i.test(c))) detected = 'h264';
+      else if (codecMatches.some((c) => /av01/i.test(c))) detected = 'av1';
+      else if (codecMatches.every((c) => /hvc1|hev1/i.test(c))) return 'hevc';
+    }
+
+    const mapM = text.match(/#EXT-X-MAP:URI=["']([^"']+)["']/i);
+    if (mapM?.[1]) {
+      const initUrl = new URL(mapM[1], baseUrl).toString();
+      const ir = await fetchWithTimeout(initUrl, { headers: reqHeaders }, 2500);
+      if (!ir.ok) return 'dead';
+      if (detected === 'unknown' || detected === 'av1') {
+        const ib = new Uint8Array(await ir.arrayBuffer());
+        const binCodec = detectCodecFromBinaryBytes(ib);
+        if (binCodec !== 'unknown') detected = binCodec;
+      }
+      return detected;
+    }
+
+    // Master playlist without #EXT-X-MAP: follow first non-HEVC sub-playlist and verify its first segment!
+    const firstUri = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith('#'));
+    if (firstUri) {
+      const nextUrl = new URL(firstUri, baseUrl).toString();
+      const nextRes = await fetchWithTimeout(nextUrl, { headers: { ...reqHeaders, Range: 'bytes=0-1023' } }, 2400).catch(() => null);
+      if (!nextRes) return 'dead';
+      if (!nextRes.ok && nextRes.status !== 206) {
+        if (nextRes.status >= 500 || nextRes.status === 404) return 'dead';
+      } else if (/\.m3u8(\?|#|$)/i.test(nextUrl) || /mpegurl/i.test(nextRes.headers.get('content-type') || '')) {
+        const subTxt = await fetchWithTimeout(nextUrl, { headers: reqHeaders }, 2400)
+          .then((r) => (r.ok ? r.text() : ''))
+          .catch(() => '');
+        const firstSeg = subTxt
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l && !l.startsWith('#'));
+        if (firstSeg) {
+          const segUrl = new URL(firstSeg, nextUrl).toString();
+          const segOk = await fetchWithTimeout(segUrl, { headers: { ...reqHeaders, Range: 'bytes=0-255' } }, 2400)
+            .then((r) => r.ok || r.status === 206)
+            .catch(() => false);
+          if (!segOk) return 'dead';
+        }
+      }
+    }
+    return detected;
+  } catch {
+    return track.codecHint;
+  }
 }
 
 export function isDecoyVideoUrl(url: string): boolean {
@@ -761,7 +876,17 @@ export async function extractDirectStreamsFromEmbed(
 
   const pushStream = (rawCandidate: string, qHint = '', refOverride = '', codecOverride?: ResolvedTrack['codecHint']) => {
     let clean = decodeHtmlEntities(rawCandidate).replace(/^["']|["']$/g, '').trim();
-    if (clean.startsWith('//')) clean = `https:${clean}`;
+    if (!clean) return;
+    if (clean.startsWith('//')) {
+      clean = `https:${clean}`;
+    } else if (clean.startsWith('/') && !clean.startsWith('//')) {
+      // Resolve relative embed HLS paths (e.g. VidHide hls4: "/stream/.../master.m3u8")
+      try {
+        clean = new URL(clean, targetPageUrl).toString();
+      } catch {
+        return;
+      }
+    }
     const valid = isSafeExternalUrl(clean);
     if (!valid || seen.has(valid) || isDecoyVideoUrl(valid)) return;
     if (/\.jpg|\.jpeg|\.png|\.gif|\.webp|\.svg|\.vtt|\.srt|\.html|\.js|\.css|favicon/i.test(valid)) return;
@@ -836,13 +961,29 @@ export async function extractDirectStreamsFromEmbed(
     pushStream(srcM[1], lblM?.[1] || '', targetPageUrl);
   }
 
-  // E) Sendvid / YourUpload / JWPlayer / VidHide / Filemoon / Voe JS variables
+  // D2) VidHide / StreamWish `links = {"hls4":"/stream/.../master.m3u8", ...}` (prioritize hls4 — crisp H.264!)
+  const linksObjM = searchCorpus.match(/\blinks\s*=\s*(\{[\s\S]{10,1600}?\})/);
+  if (linksObjM?.[1]) {
+    try {
+      const linksObj = JSON.parse(linksObjM[1]) as Record<string, string>;
+      for (const key of ['hls4', 'hls3', 'hls', 'hls2']) {
+        const val = linksObj[key];
+        if (val && typeof val === 'string') {
+          pushStream(val, '720p', new URL(targetPageUrl).origin + '/');
+        }
+      }
+    } catch {
+      // fall through to regex patterns
+    }
+  }
+
+  // E) Sendvid / YourUpload / JWPlayer / VidHide / Filemoon / Voe JS variables (supports relative /stream/... paths)
   const explicitPatterns: RegExp[] = [
     /video_source\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
-    /player\.src\(\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
-    /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
-    /\b(?:file|src)\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
-    /["']?(?:file|hls|hls2|hls3|hls4|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi,
+    /player\.src\(\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
+    /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+    /\b(?:file|src)\s*:\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+    /["']?(?:hls4|hls3|hls|hls2|file|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*|\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/gi,
     /sources\s*\[\s*['"]hls['"]\s*\]\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
     /<meta[^>]+property=["']og:video(?::url)?["'][^>]+content=["'](https?:\/\/[^"']+)["']/gi,
   ];
@@ -1304,47 +1445,55 @@ export async function resolveEpisodeForAllTracks(params: {
       });
     })();
 
-    // 4) AnimeFLV & JKAnime (resilient backup for SUB + LAT)
+    // 4) AnimeFLV & JKAnime (fast-fail backup for SUB + LAT; avoids 18s HTTP 522/Cloudflare stalls)
     const flvJkTask = (async () => {
       const t0 = Date.now();
       let count = 0;
-      const flvRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`, {}, 4800);
+      const flvRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`, {}, 2800);
       if (flvRes.ok) {
         for (const v of parseAnimeFlvVideos(flvRes.text)) {
           if (addCand(v.name, v.url, v.audio)) count++;
         }
-      }
-      if (count === 0 && aliases[0]) {
-        const sRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/browse?q=${encodeURIComponent(aliases[0])}`, {}, 4500);
-        if (sRes.ok) {
-          const best = pickBestTitleMatch(parseAnimeFlvSearch(sRes.text), aliases);
-          if (best?.slug) {
-            const epRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(best.slug)}-${epNum}`, {}, 4500);
-            if (epRes.ok) {
-              for (const v of parseAnimeFlvVideos(epRes.text)) {
-                if (addCand(v.name, v.url, v.audio)) count++;
+        if (count === 0 && aliases[0]) {
+          const sRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/browse?q=${encodeURIComponent(aliases[0])}`, {}, 2800);
+          if (sRes.ok) {
+            const best = pickBestTitleMatch(parseAnimeFlvSearch(sRes.text), aliases);
+            if (best?.slug) {
+              const epRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(best.slug)}-${epNum}`, {}, 2800);
+              if (epRes.ok) {
+                for (const v of parseAnimeFlvVideos(epRes.text)) {
+                  if (addCand(v.name, v.url, v.audio)) count++;
+                }
               }
             }
           }
         }
       }
+      let jkStatus = 0;
+      let jkErr = '';
       if (count === 0) {
-        const jkRes = await fetchTextWithMeta(`${UPSTREAM.hd4}/${encodeURIComponent(cleanSlug)}/${epNum}/`, {}, 4500);
+        const jkRes = await fetchTextWithMeta(`${UPSTREAM.hd4}/${encodeURIComponent(cleanSlug)}/${epNum}/`, {}, 2600);
+        jkStatus = jkRes.status;
+        jkErr = jkRes.error || '';
         if (jkRes.ok) {
           for (const v of parseJkAnimeServers(jkRes.text)) {
             if (addCand(v.name, v.url, 'jp-sub')) count++;
           }
         }
       }
+      const blocked = flvRes.status === 403 || flvRes.status === 522 || jkStatus === 403;
+      const detail = count > 0
+        ? `${count} embeds`
+        : [flvRes.error ? `FLV: ${flvRes.error}` : '', jkErr ? `JK: ${jkErr}` : ''].filter(Boolean).join(' · ') || 'Sin coincidencia';
       recordDiag({
         provider: 'AnimeFLV/JKAnime',
         audio: 'jp-sub',
-        status: count > 0 ? 'ok' : flvRes.status === 403 || flvRes.status === 522 ? 'http_error' : 'no_match',
-        httpCode: flvRes.status || undefined,
+        status: count > 0 ? 'ok' : blocked ? 'http_error' : 'no_match',
+        httpCode: flvRes.status || jkStatus || undefined,
         latencyMs: Date.now() - t0,
         candidateCount: count,
         directCount: 0,
-        detail: count > 0 ? `${count} embeds` : flvRes.error || 'Sin coincidencia',
+        detail,
       });
     })();
 
@@ -1433,17 +1582,19 @@ export async function resolveEpisodeForAllTracks(params: {
       arTask,
     ]);
 
-    // Prioritize crisp direct H.264/MP4/HLS hosts first (avoid slow dead hosts)
+    // Prioritize universal H.264/AAC hosts first (YourUpload & VidHide hls4 serve avc1;
+    // MP4Upload & zilla-networks often serve AV1 which can white-screen on older Chromebooks).
     const extractScore = (u: string, name: string): number => {
       const s = `${u} ${name}`.toLowerCase();
-      if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 125;
-      if (s.includes('voe.')) return 116;
-      if (s.includes('mp4upload')) return 114;
-      if (s.includes('yourupload')) return 112;
-      if (s.includes('ok.ru')) return 110;
-      if (s.includes('bkvideo') || s.includes('sendvid')) return 108;
+      if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 128;
+      if (s.includes('yourupload')) return 124;
+      if (s.includes('vidhide') || s.includes('ryderjet') || s.includes('streamwish') || s.includes('wish')) return 120;
+      if (s.includes('ok.ru')) return 118;
+      if (s.includes('bkvideo') || s.includes('sendvid')) return 116;
+      if (s.includes('voe.')) return 110;
+      if (s.includes('mp4upload')) return 106;
       if (s.includes('zilla-networks.com')) return 104;
-      if (s.includes('vidhide') || s.includes('streamwish') || s.includes('filemoon')) return 94;
+      if (s.includes('filemoon') || s.includes('byselapuix')) return 92;
       if (s.includes('uqload') || s.includes('goodstream')) return 78;
       return 45;
     };
@@ -1465,10 +1616,27 @@ export async function resolveEpisodeForAllTracks(params: {
       if (!dedup.has(k)) dedup.set(k, t);
     }
 
-    const qRank: Record<string, number> = { '1080p': 4, '720p': 3, Auto: 2, '480p': 1 };
-    const codecRank: Record<ResolvedTrack['codecHint'], number> = { h264: 3, unknown: 2, av1: 1, hevc: 0 };
+    // Probe real binary/HLS codec and segment reachability on up to 8 direct tracks so H.264 (avc1)
+    // ALWAYS beats AV1 (av01), HEVC is rejected, and dead redirect CDNs are dropped before playback!
+    const dedupList = [...dedup.values()];
+    const probed = await Promise.all(
+      dedupList.slice(0, 8).map(async (t) => {
+        const res = await probeStreamCodec(t);
+        if (res === 'dead') return { track: t, dead: true };
+        return { track: { ...t, codecHint: res }, dead: false };
+      })
+    );
+    const deadDropped = probed.filter((p) => p.dead).length;
+    const probedAll: ResolvedTrack[] = [
+      ...probed.filter((p) => !p.dead).map((p) => p.track),
+      ...dedupList.slice(8),
+    ];
+    const browserCompat = probedAll.filter((t) => t.codecHint !== 'hevc');
 
-    allTracks = [...dedup.values()].sort((a, b) => {
+    const qRank: Record<string, number> = { '1080p': 4, '720p': 3, Auto: 2, '480p': 1 };
+    const codecRank: Record<ResolvedTrack['codecHint'], number> = { h264: 4, unknown: 2, av1: 1, hevc: 0 };
+
+    allTracks = browserCompat.sort((a, b) => {
       // Strongly prefer widely hardware-decoded H.264/AVC streams first, then resolution, then HLS/MP4
       const ca = codecRank[a.codecHint];
       const cb = codecRank[b.codecHint];
@@ -1480,9 +1648,23 @@ export async function resolveEpisodeForAllTracks(params: {
       return 0;
     });
 
-    // Update direct counts per audio in diagnostics
+    // Update direct counts per audio in diagnostics + append codec breakdown for Owner
     for (const diag of diagnostics) {
       diag.directCount = allTracks.filter((t) => t.audio === diag.audio).length;
+    }
+    const h264Count = allTracks.filter((t) => t.codecHint === 'h264').length;
+    const av1Count = allTracks.filter((t) => t.codecHint === 'av1').length;
+    const hevcDropped = probedAll.length - browserCompat.length;
+    if (allTracks.length || hevcDropped > 0 || deadDropped > 0) {
+      diagnostics.push({
+        provider: 'Codec Probe',
+        audio: 'jp-sub',
+        status: h264Count > 0 ? 'ok' : av1Count > 0 ? 'codec_rejected' : 'ok',
+        latencyMs: 0,
+        candidateCount: probedAll.length + deadDropped,
+        directCount: allTracks.length,
+        detail: `H.264: ${h264Count} · AV1: ${av1Count} · HEVC descartados: ${hevcDropped} · Caídos descartados: ${deadDropped}${h264Count === 0 && av1Count > 0 ? ' (Aviso: solo AV1 disponible en fuentes actuales)' : ''}`,
+      });
     }
 
     if (allTracks.length) {
@@ -1846,9 +2028,20 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
     if (rangeHdr) headers.Range = rangeHdr;
 
     try {
-      const upstream = await fetchWithTimeout(targetUrl, { headers }, 20000);
+      let upstream = await fetchWithTimeout(targetUrl, { headers }, 20000);
+      // Some video CDNs reject requests when Origin is present; retry once without Origin
+      if (upstream.status === 403 && headers.Origin) {
+        const retryHeaders = { ...headers };
+        delete retryHeaders.Origin;
+        delete retryHeaders['Sec-Fetch-Site'];
+        delete retryHeaders['Sec-Fetch-Mode'];
+        upstream = await fetchWithTimeout(targetUrl, { headers: retryHeaders }, 15000);
+      }
       if (!upstream.ok && upstream.status !== 206) {
-        return new Response(`Upstream returned ${upstream.status}`, { status: upstream.status });
+        return new Response(`Upstream returned ${upstream.status}`, {
+          status: upstream.status,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        });
       }
 
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -1861,12 +2054,18 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
       if (looksLikePlaylistUrl) {
         const text = await upstream.text();
         if (!text.includes('#EXTM3U')) {
-          return new Response('Upstream returned non-M3U8 content', { status: 502 });
+          return new Response('Upstream returned non-M3U8 content', {
+            status: 502,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
         }
         const baseUrl = upstream.url || targetUrl;
         const rw = rewriteHlsPlaylist(text, baseUrl, referer);
         if (!rw.ok) {
-          return new Response('Incompatible codec (HEVC-only stream)', { status: 415 });
+          return new Response('Incompatible codec (HEVC-only stream)', {
+            status: 415,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
         }
         return new Response(rw.body, {
           status: 200,
@@ -1874,17 +2073,20 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
             'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
             'Cache-Control': 'no-store',
             'Access-Control-Allow-Origin': '*',
+            'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
           },
         });
       }
 
       // Inspect non-playlist responses that claim to be text/html (or disguised segments like zilla init.html / 000.html)
-      // Wait: only buffer small chunks or check text/html; normal large MP4 video streams pipe directly!
       const isHtmlContentType = ct.includes('text/html') || ct.includes('application/xhtml');
       if (isHtmlContentType) {
         const buf = new Uint8Array(await upstream.arrayBuffer());
-        if (isProbablyHtmlError(buf)) {
-          return new Response('Upstream returned HTML error page instead of media', { status: 502 });
+        if (!buf.byteLength || isProbablyHtmlError(buf)) {
+          return new Response('Upstream returned HTML error page instead of media', {
+            status: 502,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
         }
         const detectedMime = detectBinaryVideoMimeFromBytes(buf, targetUrl) || 'video/mp4';
         const outHeaders = new Headers();
@@ -1892,6 +2094,7 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         outHeaders.set('Content-Length', String(buf.byteLength));
         outHeaders.set('Accept-Ranges', 'bytes');
         outHeaders.set('Access-Control-Allow-Origin', '*');
+        outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
         outHeaders.set('Cache-Control', 'public, max-age=600');
         return new Response(buf, { status: upstream.status, headers: outHeaders });
       }
@@ -1914,11 +2117,15 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
       }
       if (!outHeaders.has('accept-ranges')) outHeaders.set('Accept-Ranges', 'bytes');
       outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
       outHeaders.set('Cache-Control', 'public, max-age=600');
 
       return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
     } catch (err) {
-      return new Response((err as Error)?.message || 'Media proxy error', { status: 502 });
+      return new Response((err as Error)?.message || 'Media proxy error', {
+        status: 502,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
     }
   }
 

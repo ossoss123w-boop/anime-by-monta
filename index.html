@@ -9,7 +9,7 @@
   <meta property="og:description" content="Catálogo de anime en español, favoritos, historial de episodios, reproductor HTML5 con subtítulos ES/AR y salas Watch2Together." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://*.firebaseapp.com; frame-src 'self' https: http:; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob:; connect-src 'self' https: wss: ws: blob:;" />
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://apis.google.com https://*.firebaseapp.com; worker-src 'self' blob:; frame-src 'self' https: http:; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob:; connect-src 'self' https: wss: ws: blob:;" />
   <meta name="referrer" content="no-referrer" />
   <link rel="icon" type="image/png" href="/assets/bymonta-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -5898,7 +5898,16 @@
       const seen = new Set();
       const push = (cand, qHint = '', ref = safe) => {
         let clean = decodeBasicEntities(String(cand || '').replace(/\\\//g, '/')).replace(/^["']|["']$/g, '').trim();
-        if (clean.startsWith('//')) clean = `https:${clean}`;
+        if (!clean) return;
+        if (clean.startsWith('//')) {
+          clean = `https:${clean}`;
+        } else if (clean.startsWith('/')) {
+          try {
+            clean = new URL(clean, safe).toString();
+          } catch {
+            return;
+          }
+        }
         if (!clean || seen.has(clean)) return;
         const tr = toTrack(clean, qHint, ref);
         if (tr) {
@@ -5938,12 +5947,23 @@
         if (srcM?.[1]) push(srcM[1], lblM?.[1] || '', safe);
       }
 
+      // VidHide / StreamWish relative hls4 priority (crisp H.264/AAC)
+      const linksM = corpus.match(/\blinks\s*=\s*(\{[\s\S]{10,1600}?\})/);
+      if (linksM?.[1]) {
+        try {
+          const obj = JSON.parse(linksM[1]);
+          for (const k of ['hls4', 'hls3', 'hls', 'hls2']) {
+            if (obj?.[k] && typeof obj[k] === 'string') push(obj[k], '720p', safe);
+          }
+        } catch {}
+      }
+
       const patterns = [
         /video_source\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
-        /player\.src\(\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
-        /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
-        /\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
-        /["']?(?:file|hls|hls2|hls3|hls4|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi
+        /player\.src\(\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
+        /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+        /\bsrc\s*:\s*["']((?:https?:\/\/|\/)[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+        /["']?(?:hls4|hls3|hls|hls2|file|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*|\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/gi
       ];
       for (const re of patterns) {
         let pm;
@@ -7273,9 +7293,11 @@
         const q = typeof video.getVideoPlaybackQuality === 'function' ? video.getVideoPlaybackQuality() : null;
         const totalFrames = q ? q.totalVideoFrames : (typeof video.webkitDecodedFrameCount === 'number' ? video.webkitDecodedFrameCount : null);
         const isZeroDim = w === 0 || h === 0;
-        const isAudioOnlyFrames = totalFrames === 0 && !video.paused && (video.currentTime || 0) > 1.5;
+        const isAudioOnlyFrames = totalFrames === 0 && !video.paused && (video.currentTime || 0) > 1.0;
 
         if (isZeroDim || isAudioOnlyFrames) {
+          const activeSrc = getActiveSourceObj();
+          const codecNote = activeSrc?.codecHint ? ` codec=${activeSrc.codecHint}` : '';
           appendOwnerDiagnostic({
             provider: 'Watchdog GPU/Codec',
             audio: state.selectedAudio,
@@ -7283,7 +7305,7 @@
             latencyMs: 3000,
             candidateCount: state.sources.length,
             directCount: 0,
-            detail: `${reason}: pantalla blanca detectada (videoWidth=${w}, videoHeight=${h}, frames=${String(totalFrames)}) -> rotando fuente`
+            detail: `${reason}: pantalla blanca detectada (videoWidth=${w}, videoHeight=${h}, frames=${String(totalFrames)},${codecNote}) -> rotando fuente`
           });
           if (video.currentTime > 1) {
             state.pendingResumeSeconds = Math.floor(video.currentTime);
@@ -7683,7 +7705,7 @@
         if (gql?.data?.Media?.idMal) resolvedMal = String(gql.data.Media.idMal);
       }
       if (!resolvedMal || !NET.arm || !NET.subs) return [];
-      const armData = await tryFetchJson(`${NET.arm}/api/v2/ids?mal=${encodeURIComponent(resolvedMal)}`, { timeoutMs: 5500 }).catch(() => null);
+      const armData = await tryFetchJson(`${NET.arm}/api/v2/ids?source=myanimelist&id=${encodeURIComponent(resolvedMal)}`, { timeoutMs: 5500 }).catch(() => null);
       const imdb = armData?.imdb || '';
       if (!imdb) return [];
       const isMovie = /movie|pel[ií]cula|film/i.test(String(formatHint || ''));

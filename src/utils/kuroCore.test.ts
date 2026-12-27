@@ -538,6 +538,7 @@ import {
   rewriteHlsPlaylist,
   isHevcOrUnsupportedCodecHint,
   isBlockedEmbedHost,
+  detectCodecFromBinaryBytes,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -612,4 +613,13 @@ test('buildAliasVariants normalizes subtitles/colons for movies, OVAs, and seque
   assert.ok(res.aliases.includes('Berserk'));
   assert.ok(res.aliases.includes('Berserk: The Golden Age Arc III - The Advent'));
   assert.ok(res.slugAliases.includes('berserk-ougon-jidai-hen-iii-kourin'));
+});
+
+test('detectCodecFromBinaryBytes accurately distinguishes H.264, AV1, and HEVC ISO BMFF headers', () => {
+  const toBytes = (s: string) => new TextEncoder().encode(s);
+  assert.equal(detectCodecFromBinaryBytes(toBytes('0000ftypisom0000avc1mp4a')), 'h264');
+  assert.equal(detectCodecFromBinaryBytes(toBytes('0000ftypiso5iso6av01mp41')), 'av1');
+  assert.equal(detectCodecFromBinaryBytes(toBytes('0000ftypisom0000hvc1mp4a')), 'hevc');
+  assert.equal(detectCodecFromBinaryBytes(toBytes('0000ftypisom0000hev1mp4a')), 'hevc');
+  assert.equal(detectCodecFromBinaryBytes(toBytes('short')), 'unknown');
 });
