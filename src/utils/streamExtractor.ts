@@ -13,6 +13,7 @@ export interface ExtractableSource {
 }
 
 const AD_DOMAIN_PATTERN = /(doubleclick\.net|googlesyndication|adservice|popads|popcash|exoclick|juicyads|trafficjunky|propellerads|adsterra|onclickalgo|hilltopads|acint|bnserving)/i;
+const BROKEN_DIRECT_DOMAIN_PATTERN = /(vidcache\.net)/i;
 
 function decodeEscapes(raw: string): string {
   return String(raw || '')
@@ -43,7 +44,7 @@ export function extractDirectVideoCandidatesFromHtml(
   const addCandidate = (rawUrl: string, hint = '') => {
     const clean = decodeEscapes(rawUrl);
     if (!/^https?:\/\//i.test(clean)) return;
-    if (AD_DOMAIN_PATTERN.test(clean)) return;
+    if (AD_DOMAIN_PATTERN.test(clean) || BROKEN_DIRECT_DOMAIN_PATTERN.test(clean)) return;
     if (!/\.(m3u8|mp4|webm|ogg)(\?|#|$)/i.test(clean) && !/\/hls\//i.test(clean)) return;
     const isHls = /\.m3u8(\?|#|$)/i.test(clean);
     const quality = inferQualityFromText(`${hint} ${clean} ${embedUrl}`);
@@ -159,6 +160,12 @@ export function pickBestSourceForPreferences(
     if (url.includes('filemoon') || url.includes('streamwish')) score += 25;
     if (!src.isDirect && src.mode !== 'video' && /(voe\.sx|zilla-networks\.com)/i.test(url)) {
       score -= 450;
+    }
+    if (!src.isDirect && src.mode !== 'video' && /mega\.nz\//i.test(url)) {
+      score -= 400;
+    }
+    if (!src.isDirect && src.mode !== 'video' && /yourupload\.com/i.test(url)) {
+      score -= 120;
     }
 
     return score;

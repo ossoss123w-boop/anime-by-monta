@@ -2731,7 +2731,7 @@
       scheduleCacheMaxAgeMs: 30 * 60 * 1000,
       arCacheMaxAgeMs: 15 * 60 * 1000,
       arTimeoutMs: 7000,
-      timeoutMs: 3800
+      timeoutMs: 6500
     };
 
     function hydrateProviderNet() {
@@ -2849,6 +2849,7 @@
       dubExtractionCache: new Map(),
       failedDirectUrls: new Set(),
       activePlaybackUrl: '',
+      videoStallTimer: null,
       activeBlobSubUrl: null,
       pendingSubtitle: null,
       // Watch2Together & network caching
@@ -3120,16 +3121,56 @@
       }
     }
 
-    async function apiRequest(endpoint, options = {}) {
-      if (!state.resolvedBaseUrl) {
-        await resolveHealthyBase();
+    async function fetchThroughSecretTunnel(endpoint, options = {}) {
+      const svelteApi = window.__BYMONTA_SVELTE_API__;
+      const siteBase = (NET.catSite || '').replace(/\/+$/, '');
+      if (!svelteApi || !CONFIG.proxyUrl || !siteBase) return null;
+      const bodyStr = typeof options.body === 'string' ? options.body : null;
+      const siteDataUrl = svelteApi.resolveApiEndpointToSiteDataUrl(endpoint, siteBase, bodyStr);
+      if (!siteDataUrl) return null;
+
+      const isVolatileEndpoint = endpoint === '/api/list/latest-episodes' || endpoint.startsWith('/api/anime/');
+      const tunnelUrl = buildProxyUrl(siteDataUrl);
+      const envelope = await fetchJsonOnce(tunnelUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: options.cache || (isVolatileEndpoint || options.fresh ? 'no-store' : undefined)
+      });
+      const normalized = svelteApi.normalizeSiteDataForApiEndpoint(
+        endpoint,
+        envelope,
+        siteBase,
+        NET.cdnSite || ''
+      );
+      if (!normalized || normalized.success === false) {
+        const err = new Error(normalized?.message || 'Contenido no encontrado');
+        err.status = normalized?.status || 404;
+        err.isApiJsonError = true;
+        throw err;
       }
+      return normalized;
+    }
+
+    async function apiRequest(endpoint, options = {}) {
       if (endpoint === '/api/list/latest-episodes' && state._cachedLatest && (!options.method || options.method === 'GET')) {
         const cached = state._cachedLatest;
         state._cachedLatest = null;
         return cached;
       }
 
+      // Túnel secreto Cloudflare (evita bloqueos DNS/ISP/IMD y caídas de APIs intermedias)
+      try {
+        const tunnelRes = await fetchThroughSecretTunnel(endpoint, options);
+        if (tunnelRes) return tunnelRes;
+      } catch (tunnelErr) {
+        if (tunnelErr?.isApiJsonError && tunnelErr.status === 404) {
+          throw tunnelErr;
+        }
+      }
+
+      if (!state.resolvedBaseUrl) {
+        await resolveHealthyBase();
+      }
       const candidates = getApiCandidates();
       const baseUrls = state.resolvedBaseUrl
         ? [state.resolvedBaseUrl, ...candidates.filter(u => u !== state.resolvedBaseUrl)]
@@ -3275,13 +3316,13 @@
 
       img.src = useProxyNow ? buildProxyUrl(upgradedUrl) : upgradedUrl;
 
-      // Si el CDN principal está bloqueado/lento por ISP, cambiar al proxy en 2.0s
+      // Si el CDN principal está bloqueado/lento por ISP, cambiar al túnel secreto en 1.0s
       if (!useProxyNow && canProxyImg) {
         slowTimer = setTimeout(() => {
           if (!img.complete || img.naturalWidth === 0) {
             tryProxyFallback();
           }
-        }, 2000);
+        }, 1000);
       }
     }
 
@@ -5150,6 +5191,7 @@
     function resetWatchViewBeforeLoad(slug, preview = null) {
       clearTimeout(state.overlayTimer);
       clearTimeout(state.controlsHideTimer);
+      clearTimeout(state.videoStallTimer);
       state.activePlaybackUrl = '';
       destroyHls();
       closePlayerSettings();
@@ -5983,7 +6025,9 @@
         if (lbl.includes('720p') && s.isDirect) return 90;
         if (s.isDirect) return 85;
         if (lbl.includes('1080p')) return 75;
-        if (lbl.includes('voe') || lbl.includes('mega')) return 65;
+        if (lbl.includes('megamax')) return 65;
+        if (lbl.includes('voe')) return 60;
+        if (/mega\.nz\//i.test(s.url || '') || /\bmega\b/.test(lbl)) return 20;
         return 50;
       };
       const all = [...incoming, ...state.hdSources].filter(s => {
@@ -6115,7 +6159,7 @@
 
         const merged = mergeHdSources([...mcSrvs, ...tioSrvs, ...shahiidSrvs]);
         if (merged.length) {
-          state.hdSources = merged;
+          state.hdSources = mergeHdSources(merged);
           state.hdEpisodeStatus = 'ready';
           writeArCache(cacheKey, merged);
           if (!state.sources.length && !state.arSources.length && state.activeHdSourceIdx < 0) {
@@ -6259,7 +6303,7 @@
       if (src.isDirect) return [{ url: src.url, quality: src.quality || 'auto', isHls: isHlsUrl(src.url) }];
       if (state.streamExtractionCache.has(src.url)) return state.streamExtractionCache.get(src.url);
       try {
-        const html = await fetchProxiedText(src.url, 4800);
+        const html = await fetchProxiedText(src.url, 7500);
         const candidates = [];
         if (NET.re.bkEmbed && NET.re.bkEmbed.test(src.url)) {
           parseBkVideoMp4Sources(html).forEach(s => candidates.push({ url: s.url, quality: s.label.includes('1080') ? '1080p' : '720p', isHls: false }));
@@ -6283,7 +6327,7 @@
       if (loadId !== state.activeLoadId) return false;
       const desiredLang = targetLang || state.audioLang || 'jp';
       const rawPool = [...state.hdSources, ...state.dubSources, ...state.sources, ...state.arSources]
-        .filter(s => s && !s.isDirect && !isChallengeOrBlockedEmbed(s.url));
+        .filter(s => s && !s.isDirect && !isChallengeOrBlockedEmbed(s.url) && !/yourupload\.com/i.test(s.url || ''));
 
       const hostScore = (src) => {
         const u = String(src?.url || '').toLowerCase();
@@ -7021,6 +7065,7 @@
       document.getElementById('player-iframe-gear')?.classList.remove('hidden');
 
       clearTimeout(state.overlayTimer);
+      clearTimeout(state.videoStallTimer);
       if (!url) {
         state.activePlaybackUrl = '';
         overlay.classList.remove('hidden');
@@ -7122,7 +7167,9 @@
         return;
       }
       const nextEmbed =
+        all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && getSourceAudioLang(s) === desiredLang && !isChallengeOrBlockedEmbed(s.url) && !/mega\.nz\//i.test(s.url)) ||
         all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && getSourceAudioLang(s) === desiredLang && !isChallengeOrBlockedEmbed(s.url)) ||
+        all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && !isChallengeOrBlockedEmbed(s.url) && !/mega\.nz\//i.test(s.url)) ||
         all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && !isChallengeOrBlockedEmbed(s.url));
       if (nextEmbed) {
         playInIframe(nextEmbed.url);
@@ -7155,8 +7202,11 @@
         return;
       }
 
+      clearTimeout(state.videoStallTimer);
       state.activePlaybackUrl = streamUrl;
-      document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HD...';
+      document.getElementById('overlay-msg').textContent = triedProxy
+        ? 'Conectando vía túnel secreto HD...'
+        : 'Inicializando reproductor HD...';
 
       destroyHls();
       const effectiveUrl = triedProxy ? buildProxyUrl(streamUrl) : streamUrl;
@@ -7173,6 +7223,7 @@
         hls.loadSource(effectiveUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+          clearTimeout(state.videoStallTimer);
           state.hlsLevels = Array.isArray(data?.levels) ? data.levels.map(l => ({ height: l.height || 0 })) : [];
           state.activeHlsLevel = -1;
           overlay.classList.add('hidden');
@@ -7185,6 +7236,7 @@
           }
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
+          clearTimeout(state.videoStallTimer);
           if (data.fatal && !triedProxy && CONFIG.proxyUrl && !streamUrl.startsWith('blob:')) {
             playInNativeVideo(streamUrl, true);
           } else if (data.fatal) {
@@ -7194,6 +7246,7 @@
       } else {
         video.src = effectiveUrl;
         video.onloadedmetadata = () => {
+          clearTimeout(state.videoStallTimer);
           overlay.classList.add('hidden');
           applyInitialVideoTime(video);
           updatePlayerChromeUI();
@@ -7202,6 +7255,7 @@
           }
         };
         video.onerror = () => {
+          clearTimeout(state.videoStallTimer);
           if (!triedProxy && CONFIG.proxyUrl && !streamUrl.startsWith('blob:')) {
             playInNativeVideo(streamUrl, true);
           } else {
@@ -7211,6 +7265,14 @@
         if (!state.roomId || state.roomPlaying) {
           video.play().catch(() => { overlay.classList.add('hidden'); });
         }
+      }
+
+      if (!triedProxy && CONFIG.proxyUrl && !streamUrl.startsWith('blob:')) {
+        state.videoStallTimer = setTimeout(() => {
+          if (!video.classList.contains('hidden') && state.activePlaybackUrl === streamUrl && video.readyState < 1) {
+            playInNativeVideo(streamUrl, true);
+          }
+        }, 3800);
       }
 
       if (state.pendingSubtitle) {
@@ -7381,6 +7443,7 @@
       destroyHls();
       closePlayerSettings();
       clearTimeout(state.controlsHideTimer);
+      clearTimeout(state.videoStallTimer);
       state.activePlaybackUrl = '';
       const video = document.getElementById('native-video');
       if (video) {

@@ -78,3 +78,25 @@ test('formatPlayerRemaining displays Crunchyroll elapsed / negative remaining ti
   assert.equal(formatPlayerRemaining(25, 1419), '00:25 / -23:14');
   assert.equal(formatPlayerRemaining(0, 0), '00:00 / 00:00');
 });
+
+test('skips vidcache.net hotlink URLs and deprioritizes stale mega.nz embeds', () => {
+  const html = `
+    <script>
+      var file = "https://vidcache.net:8161/abc/video.mp4";
+      var backup = "https://a4.mp4upload.com:183/d/xyz/video.mp4";
+    </script>
+  `;
+  const candidates = extractDirectVideoCandidatesFromHtml(html);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].url, 'https://a4.mp4upload.com:183/d/xyz/video.mp4');
+
+  const picked = pickBestSourceForPreferences(
+    [
+      { label: 'HD-2 · Mega (ES HD)', url: 'https://mega.nz/embed/!dead', mode: 'iframe', isDirect: false },
+      { label: 'Byse (SUB)', url: 'https://byselapuix.com/e/live', mode: 'iframe', isDirect: false },
+    ],
+    'jp',
+    'auto'
+  );
+  assert.equal(picked?.url, 'https://byselapuix.com/e/live');
+});
