@@ -1,5 +1,11 @@
 // Compiled network gateway & sanitizer — bundled and minified via Vite
 // so upstream provider addresses are not exposed inline in index.html source.
+import {
+  extractDirectVideoCandidatesFromHtml,
+  formatPlayerRemaining,
+  inferAudioLangFromLabel,
+  pickBestSourceForPreferences,
+} from '../utils/streamExtractor';
 
 const d = (codes: number[]): string =>
   codes.map((c) => String.fromCharCode(c ^ 73)).join('');
@@ -157,6 +163,12 @@ export const PROVIDER_NET = Object.freeze({
 declare global {
   interface Window {
     __BYMONTA_NET__?: typeof PROVIDER_NET;
+    __BYMONTA_EXTRACTOR__?: {
+      extractDirectVideoCandidatesFromHtml: typeof extractDirectVideoCandidatesFromHtml;
+      inferAudioLangFromLabel: typeof inferAudioLangFromLabel;
+      pickBestSourceForPreferences: typeof pickBestSourceForPreferences;
+      formatPlayerRemaining: typeof formatPlayerRemaining;
+    };
     __BYMONTA_PREFETCH__?: {
       latest: Promise<unknown> | null;
       latestReleases: Promise<unknown> | null;
@@ -167,6 +179,12 @@ declare global {
 
 if (typeof window !== 'undefined') {
   window.__BYMONTA_NET__ = PROVIDER_NET;
+  window.__BYMONTA_EXTRACTOR__ = {
+    extractDirectVideoCandidatesFromHtml,
+    inferAudioLangFromLabel,
+    pickBestSourceForPreferences,
+    formatPlayerRemaining,
+  };
   if (!window.__BYMONTA_PREFETCH__) {
     window.__BYMONTA_PREFETCH__ = {
       latest: hedgedGet(`${G.api}/api/list/latest-episodes`, true).catch(() => null),
