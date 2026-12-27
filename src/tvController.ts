@@ -435,8 +435,11 @@ function initTvAndGamepadController(): void {
     { passive: true }
   );
 
-  // Capture-phase keydown & keyup interception to block Smart TV browser virtual cursor movement
+  // Capture-phase keydown & keyup interception ONLY on Smart TVs (e.g. Hisense VIDAA)
+  // On PC/Chromebook/Mac/Mobile, arrow keys & Enter/Backspace behave natively (video seek ±5s, volume, etc.)
   const handleCapturedKey = (ev: KeyboardEvent, isKeyDown: boolean) => {
+    if (!isSmartTvUserAgent()) return;
+
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const verdict = shouldInterceptTvKey({
       key: ev.key,

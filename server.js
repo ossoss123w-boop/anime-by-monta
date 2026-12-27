@@ -1424,7 +1424,13 @@ var SUB_LANG_CATALOG = {
   nld: { srclang: "nl", name: "Neerland\xE9s", priority: 19 },
   dut: { srclang: "nl", name: "Neerland\xE9s", priority: 19 },
   swe: { srclang: "sv", name: "Sueco", priority: 20 },
-  srp: { srclang: "sr", name: "Serbio", priority: 21 }
+  srp: { srclang: "sr", name: "Serbio", priority: 21 },
+  est: { srclang: "et", name: "Estonio", priority: 22 },
+  hrv: { srclang: "hr", name: "Croata", priority: 23 },
+  bul: { srclang: "bg", name: "B\xFAlgaro", priority: 24 },
+  fas: { srclang: "fa", name: "Persa", priority: 25 },
+  msa: { srclang: "ms", name: "Malayo", priority: 26 },
+  ben: { srclang: "bn", name: "Bengal\xED", priority: 27 }
 };
 function srtToCleanVtt(rawText) {
   const normalized = String(rawText || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
@@ -1747,9 +1753,21 @@ async function handleApiRequest(request, url) {
     let malId = (url.searchParams.get("malId") || "").trim();
     const title = (url.searchParams.get("title") || "").trim();
     const formatHint = (url.searchParams.get("format") || "").trim().toUpperCase();
-    const season = Math.max(1, parseInt(url.searchParams.get("season") || "1", 10) || 1);
+    const rawSeasonParam = parseInt(url.searchParams.get("season") || "1", 10) || 1;
     const ep = Math.max(1, parseInt(url.searchParams.get("ep") || "1", 10) || 1);
-    const cacheKey = `subs-v3:${malId}:${title.toLowerCase()}:${formatHint}:${season}:${ep}`;
+    const detectSeasonFromTitle = (t) => {
+      const m = t.match(/\b(\d+)(?:st|nd|rd|th)\s+season\b/i) || t.match(/\b(?:season|temporada)\s*(\d+)\b/i) || t.match(/\bs(\d+)\b/i);
+      if (m?.[1]) {
+        const n = parseInt(m[1], 10);
+        if (n >= 1 && n <= 20) return n;
+      }
+      if (/\b(?:iv)\b/i.test(t)) return 4;
+      if (/\b(?:iii)\b/i.test(t)) return 3;
+      if (/\b(?:ii)\b/i.test(t)) return 2;
+      return 1;
+    };
+    const season = rawSeasonParam > 1 ? rawSeasonParam : detectSeasonFromTitle(title);
+    const cacheKey = `subs-v4:${malId}:${title.toLowerCase()}:${formatHint}:${season}:${ep}`;
     const cached = getCached(cacheKey);
     if (cached) return jsonResponse(cached);
     try {
@@ -1772,31 +1790,42 @@ async function handleApiRequest(request, url) {
         return jsonResponse({ success: true, tracks: [], malId, reason: "no_imdb_id", likelyHardsub: true });
       }
       const querySubEndpoint = (path2) => fetchJsonUpstream(`${UPSTREAM.subs}${path2}`, {}, 7e3).catch(() => null);
-      let stremio = null;
       const isMovie = detectedFormat === "MOVIE" || /movie|pelicula|película/i.test(detectedFormat);
+      const collectedSubs = [];
+      const seenSubUrls = /* @__PURE__ */ new Set();
+      const mergeSubs = (resp) => {
+        for (const s of resp?.subtitles || []) {
+          const u = isSafeExternalUrl(s?.url || "");
+          if (!u || seenSubUrls.has(u)) continue;
+          seenSubUrls.add(u);
+          collectedSubs.push(s);
+        }
+      };
       if (isMovie) {
-        stremio = await querySubEndpoint(`/subtitles/movie/${encodeURIComponent(imdb)}.json`);
-        if (!stremio?.subtitles?.length) {
-          stremio = await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:1:${ep}.json`);
+        mergeSubs(await querySubEndpoint(`/subtitles/movie/${encodeURIComponent(imdb)}.json`));
+        if (!collectedSubs.length) {
+          mergeSubs(await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:1:${ep}.json`));
         }
       } else {
-        stremio = await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:${season}:${ep}.json`);
-        if (!stremio?.subtitles?.length && season !== 1) {
-          stremio = await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:1:${ep}.json`);
+        mergeSubs(await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:${season}:${ep}.json`));
+        const hasEs = collectedSubs.some((s) => /^(spa|lat|es)$/i.test(String(s.lang || "")));
+        const hasAr = collectedSubs.some((s) => /^(ara|ar)$/i.test(String(s.lang || "")));
+        if ((!collectedSubs.length || !hasEs && !hasAr) && season !== 1) {
+          mergeSubs(await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:1:${ep}.json`));
         }
-        if (!stremio?.subtitles?.length && ep === 1) {
-          stremio = await querySubEndpoint(`/subtitles/movie/${encodeURIComponent(imdb)}.json`);
+        if (!collectedSubs.length && ep === 1) {
+          mergeSubs(await querySubEndpoint(`/subtitles/movie/${encodeURIComponent(imdb)}.json`));
         }
       }
       const tracks = [];
       const countByLang = /* @__PURE__ */ new Map();
-      for (const s of stremio?.subtitles || []) {
+      for (const s of collectedSubs) {
         const code = String(s?.lang || "").toLowerCase().trim();
         const rawUrl = isSafeExternalUrl(s?.url || "");
         if (!rawUrl || !code) continue;
         const meta = SUB_LANG_CATALOG[code] || { srclang: code.slice(0, 2), name: code.toUpperCase(), priority: 50 };
         const n = (countByLang.get(meta.srclang) || 0) + 1;
-        if (n > 3) continue;
+        if (n > 2) continue;
         countByLang.set(meta.srclang, n);
         tracks.push({
           id: `${code}-${n}-${s?.id || tracks.length}`,
@@ -1808,11 +1837,53 @@ async function handleApiRequest(request, url) {
           vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(rawUrl)}`
         });
       }
-      tracks.sort((a, b) => a.priority - b.priority || a.label.localeCompare(b.label));
+      if (tracks.length > 0) {
+        const hasSpanish = tracks.some((t) => t.srclang === "es" || t.srclang === "es-419");
+        const hasArabic = tracks.some((t) => t.srclang === "ar");
+        const pickSourceForTranslation = (excludeSrclang) => tracks.find((t) => t.srclang === "en") || tracks.find((t) => t.srclang === (excludeSrclang === "ar" ? "es" : "ar")) || tracks.find((t) => t.srclang === "fr") || tracks.find((t) => t.srclang === "it") || tracks.find((t) => t.srclang === "pt" || t.srclang === "pt-BR") || tracks.find((t) => t.srclang === "de") || tracks.find((t) => t.srclang !== excludeSrclang) || tracks[0];
+        if (!hasSpanish) {
+          const src = pickSourceForTranslation("es");
+          if (src) {
+            tracks.push({
+              id: `auto-es-${src.id}`,
+              lang: "spa",
+              srclang: "es",
+              label: "Espa\xF1ol (Auto)",
+              priority: 1,
+              rawUrl: src.rawUrl,
+              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=es`,
+              autoTranslated: true
+            });
+          }
+        }
+        if (!hasArabic) {
+          const src = pickSourceForTranslation("ar");
+          if (src) {
+            tracks.push({
+              id: `auto-ar-${src.id}`,
+              lang: "ara",
+              srclang: "ar",
+              label: "\xC1rabe (Auto)",
+              priority: 2,
+              rawUrl: src.rawUrl,
+              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=ar`,
+              autoTranslated: true
+            });
+          }
+        }
+      }
+      const priorityOverride = (t) => {
+        if (t.srclang === "es") return t.autoTranslated ? 2 : 1;
+        if (t.srclang === "es-419") return 3;
+        if (t.srclang === "ar") return t.autoTranslated ? 5 : 4;
+        return t.priority + 10;
+      };
+      tracks.sort((a, b) => priorityOverride(a) - priorityOverride(b) || a.label.localeCompare(b.label));
       const payload = {
         success: true,
         malId,
         imdb,
+        season,
         format: detectedFormat || "UNKNOWN",
         likelyHardsub: tracks.length === 0,
         tracks
@@ -1825,8 +1896,10 @@ async function handleApiRequest(request, url) {
   }
   if (pathname === "/api/subtitles/vtt") {
     const rawUrl = isSafeExternalUrl(url.searchParams.get("url") || "");
+    const tlRaw = (url.searchParams.get("tl") || "").trim().toLowerCase();
+    const targetLang = tlRaw === "ar" || tlRaw === "es" ? tlRaw : "";
     if (!rawUrl) return new Response("WEBVTT\n\n", { status: 400 });
-    const cacheKey = `vtt:${rawUrl}`;
+    const cacheKey = `vtt-v2:${rawUrl}:${targetLang || "orig"}`;
     const cached = getCached(cacheKey);
     if (cached) {
       return new Response(cached, {
@@ -1840,7 +1913,81 @@ async function handleApiRequest(request, url) {
     }
     try {
       const text = await fetchTextUpstream(rawUrl, {}, 9e3);
-      const vtt = srtToCleanVtt(text);
+      let vtt = srtToCleanVtt(text);
+      if (targetLang) {
+        const blocks = vtt.replace(/^WEBVTT[^\n]*\n+/, "").split(/\n{2,}/);
+        const parsedCues = [];
+        const passthrough = [];
+        for (const blk of blocks) {
+          const lines = blk.split("\n").map((l) => l.trim()).filter(Boolean);
+          if (!lines.length) continue;
+          const timeIdx = lines.findIndex((l) => l.includes("-->"));
+          if (timeIdx === -1) {
+            passthrough.push(lines.join("\n"));
+            continue;
+          }
+          const timing = lines[timeIdx];
+          const cueText = lines.slice(timeIdx + 1).join("\n").replace(/<[^>]+>/g, "").trim();
+          if (cueText) parsedCues.push({ timing, text: cueText });
+        }
+        if (parsedCues.length > 0) {
+          const SEP = "\n\u2063\u2063\u2063\n";
+          const SEP_RE = /\n?\s*\u2063{2,}\s*\n?/;
+          const MAX_CHARS = 2400;
+          const chunks = [];
+          let curChunk = [];
+          let curLen = 0;
+          parsedCues.forEach((cue, idx) => {
+            const cleanText = cue.text.replace(/\n/g, " ");
+            if (curChunk.length && curLen + cleanText.length + 6 > MAX_CHARS) {
+              chunks.push(curChunk);
+              curChunk = [];
+              curLen = 0;
+            }
+            curChunk.push({ idx, text: cleanText });
+            curLen += cleanText.length + 6;
+          });
+          if (curChunk.length) chunks.push(curChunk);
+          const translatedTexts = parsedCues.map((c) => c.text);
+          await Promise.all(
+            chunks.slice(0, 10).map(async (chunk) => {
+              const joined = chunk.map((c) => c.text).join(SEP);
+              try {
+                const trRes = await fetchWithTimeout(
+                  `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t`,
+                  {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                      "User-Agent": BROWSER_UA
+                    },
+                    body: new URLSearchParams({ q: joined }).toString()
+                  },
+                  8e3
+                );
+                if (!trRes.ok) return;
+                const data = await trRes.json();
+                const full = Array.isArray(data?.[0]) ? data[0].map((seg) => Array.isArray(seg) ? String(seg[0] || "") : "").join("") : "";
+                const parts = full.split(SEP_RE);
+                if (parts.length === chunk.length) {
+                  chunk.forEach((c, i) => {
+                    const clean = parts[i].trim();
+                    if (clean) translatedTexts[c.idx] = clean;
+                  });
+                }
+              } catch {
+              }
+            })
+          );
+          const rebuilt = ["WEBVTT", ""];
+          parsedCues.forEach((cue, idx) => {
+            rebuilt.push(cue.timing);
+            rebuilt.push(translatedTexts[idx]);
+            rebuilt.push("");
+          });
+          vtt = rebuilt.join("\n");
+        }
+      }
       setCached(cacheKey, vtt, 30 * 60 * 1e3);
       return new Response(vtt, {
         status: 200,

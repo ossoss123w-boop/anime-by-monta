@@ -1196,6 +1196,13 @@
       unicode-bidi: plaintext;
       line-height: 1.55;
     }
+    .player-sub-cue.is-cover-hardsub {
+      background: #000000;
+      padding: 0.42rem 1.35rem;
+      min-width: min(70%, 580px);
+      border-radius: 6px;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.85);
+    }
 
     .player-top-bar {
       position: absolute;
@@ -3262,6 +3269,15 @@
       return 'clamp(0.98rem, 2.15vw, 1.38rem)';
     }
 
+    function isActiveSourceSpanishHardsub() {
+      const activeSrc = getActiveSourceObj();
+      const audio = state.selectedAudio || activeSrc?.audio || 'jp-sub';
+      if (audio === 'ar' || audio === 'es-lat' || audio === 'es-cast') return false;
+      const prov = String(activeSrc?.provider || activeSrc?.label || '').toLowerCase();
+      // Known Spanish-hardsubbed fansub hosts used for jp-sub streams
+      return !prov || /animeav1|tioanime|monoschinos|animeflv|jkanime|yourupload|vidhide|mp4upload|hls/i.test(prov);
+    }
+
     function syncHtmlSubtitleCue(currentSec) {
       const overlayEl = document.getElementById('player-sub-overlay');
       if (!overlayEl) return;
@@ -3281,8 +3297,9 @@
         if (t >= c.start && t <= c.end) active.push(c.text);
       }
       const subLang = String(state.pendingSubtitle?.lang || '').toLowerCase();
+      const coverHardsub = isActiveSourceSpanishHardsub() && subLang !== 'es' && subLang !== 'es-419' && subLang !== 'spa';
       const joined = active.join('\n');
-      const renderKey = `${joined}|${state.subtitleSize}|${state.subtitleBgOpacity}|${subLang}`;
+      const renderKey = `${joined}|${state.subtitleSize}|${state.subtitleBgOpacity}|${subLang}|${coverHardsub ? 1 : 0}`;
       if (renderKey === state.lastRenderedSubKey) return;
       state.lastRenderedSubKey = renderKey;
 
@@ -3295,7 +3312,7 @@
       overlayEl.style.setProperty('--sub-bg-alpha', String(state.subtitleBgOpacity ?? 0.82));
       for (const txt of active) {
         const span = document.createElement('div');
-        span.className = 'player-sub-cue';
+        span.className = coverHardsub ? 'player-sub-cue is-cover-hardsub' : 'player-sub-cue';
         const isRtl = subLang === 'ar' || containsArabicCharsClient(txt);
         span.setAttribute('dir', isRtl ? 'rtl' : 'ltr');
         span.textContent = txt;
@@ -5223,22 +5240,28 @@
       }
 
       const watchVisible = !document.getElementById('watch-view')?.classList.contains('hidden');
-      if (watchVisible && (state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto')) {
+      if (watchVisible) {
         state.manualSubtitleChoice = false;
-        const preferLang = next === 'AR' ? 'ar' : 'es';
-        const match = (state.subtitleTracks || []).find(t =>
-          preferLang === 'ar'
-            ? t.srclang === 'ar'
-            : (t.srclang === 'es' || t.srclang === 'es-419')
-        ) || (preferLang === 'ar'
-          ? (state.subtitleTracks || []).find(t => t.srclang === 'es' || t.srclang === 'es-419')
-          : null);
-        if (match) {
-          activateRemoteSubtitle(match.vttUrl || match.rawUrl, match.label, match.srclang || preferLang, match.id, true);
-        } else if ((state.subtitleTracks || []).length > 0) {
-          disableSubtitles(true);
+        const hasNativeArVideo = (state.availableAudios || []).some(a => a.id === 'ar' && a.available);
+        if (next === 'AR') {
+          // Prefer a real Arabic video stream first (no Spanish hardsubs underneath!)
+          if (hasNativeArVideo && state.selectedAudio !== 'ar') {
+            switchAudioTrack('ar');
+          } else {
+            const arTrack = (state.subtitleTracks || []).find(t => t.srclang === 'ar');
+            if (arTrack) {
+              activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, arTrack.label, 'ar', arTrack.id, true);
+            } else {
+              searchOpenSubtitles(true);
+            }
+          }
         } else {
-          searchOpenSubtitles(true);
+          // ES mode: switch back off AR video if needed, and keep overlay OFF so we never double up Spanish hardsubs
+          if (state.selectedAudio === 'ar') {
+            switchAudioTrack('jp-sub');
+          } else {
+            disableSubtitles(true);
+          }
         }
       }
 
@@ -7227,10 +7250,16 @@
           togglePlayPause();
         } else if (e.key === 'ArrowLeft') {
           e.preventDefault();
-          seekVideoRelative(-10);
+          seekVideoRelative(-5);
         } else if (e.key === 'ArrowRight') {
           e.preventDefault();
-          seekVideoRelative(10);
+          seekVideoRelative(5);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setVideoVolume(Math.min(1, Number(video.volume || 0) + 0.05));
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setVideoVolume(Math.max(0, Number(video.volume || 0) - 0.05));
         } else if (e.key.toLowerCase() === 'f') {
           e.preventDefault();
           togglePlayerFullscreen();
@@ -7941,21 +7970,21 @@
           return;
         }
 
-        // Regla estricta: auto-activar ES o AR según selector del header SOLO con audio japonés
-        // Nunca elegir automáticamente Francés u otro idioma aleatorio si falta ES/AR
+        // Regla limpia anti-subtítulos dobles:
+        // - En modo ES con vídeo que ya trae subs en español incrustados (hardsub), NO poner otro subtítulo encima automáticamente.
+        // - En modo AR con audio japonés, activar Árabe (nativo o traducido automático) con barra oscura opaca que tapa los subs del vídeo.
         const isJapaneseAudio = state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto';
         if (isJapaneseAudio && !state.manualSubtitleChoice) {
-          const preferLang = state.langMode === 'AR' ? 'ar' : 'es';
-          const autoTrack = preferLang === 'ar'
-            ? (tracks.find(t => t.srclang === 'ar') || tracks.find(t => t.srclang === 'es' || t.srclang === 'es-419') || null)
-            : (tracks.find(t => t.srclang === 'es') || tracks.find(t => t.srclang === 'es-419') || null);
-          if (autoTrack && state.activeSubtitleId !== autoTrack.id) {
-            await activateRemoteSubtitle(autoTrack.vttUrl || autoTrack.rawUrl, autoTrack.label, autoTrack.srclang || preferLang, autoTrack.id, true);
-          } else if (!autoTrack) {
-            disableSubtitles(true);
-            if (!silent) {
-              showToast(`Sin subtítulos en ${preferLang === 'ar' ? 'árabe' : 'español'} disponibles; puedes elegir otro idioma en Ajustes.`);
+          if (state.langMode === 'AR') {
+            const arTrack = tracks.find(t => t.srclang === 'ar') || null;
+            if (arTrack && state.activeSubtitleId !== arTrack.id) {
+              await activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, arTrack.label, 'ar', arTrack.id, true);
+            } else if (!arTrack) {
+              disableSubtitles(true);
             }
+          } else {
+            // Modo ES normal: dejar overlay limpio sin duplicar subtítulos encima de los del vídeo
+            disableSubtitles(true);
           }
         }
         if (state.settingsOpen) renderPlayerSettingsPopover();
@@ -7973,7 +8002,7 @@
           const endpoint = String(subUrl || '').startsWith('/api/')
             ? subUrl
             : `/api/subtitles/vtt?url=${encodeURIComponent(subUrl)}`;
-          const res = await fetchWithTimeout(endpoint, {}, 10000);
+          const res = await fetchWithTimeout(endpoint, {}, 18000);
           if (res.ok && !(res.headers.get('content-type') || '').includes('text/html')) {
             rawText = await res.text();
           }
