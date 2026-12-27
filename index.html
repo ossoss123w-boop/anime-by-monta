@@ -3297,6 +3297,7 @@
 
     function isActiveSourceSpanishHardsub() {
       const activeSrc = getActiveSourceObj();
+      if (activeSrc?.cleanRaw) return false;
       const audio = state.selectedAudio || activeSrc?.audio || 'jp-sub';
       if (audio === 'ar' || audio === 'es-lat' || audio === 'es-cast') return false;
       const prov = String(activeSrc?.provider || activeSrc?.label || '').toLowerCase();
@@ -5289,9 +5290,19 @@
             }
           }
         } else {
-          // ES mode: switch back off AR video if needed, and keep overlay OFF so we never double up Spanish hardsubs
+          // ES mode: switch back off AR video if needed.
+          // On clean raw Japanese video, activate Spanish softsubs; on Spanish-hardsubbed fallback, keep overlay OFF!
           if (state.selectedAudio === 'ar') {
             switchAudioTrack('jp-sub');
+          } else if (getActiveSourceObj()?.cleanRaw) {
+            const esTrack = (state.subtitleTracks || []).find(t => t.id === state.recommendedEsId)
+              || (state.subtitleTracks || []).find(t => (t.srclang === 'es-419' || t.srclang === 'es') && t.recommended)
+              || (state.subtitleTracks || []).find(t => t.srclang === 'es-419' || t.srclang === 'es');
+            if (esTrack) {
+              activateRemoteSubtitle(esTrack.vttUrl || esTrack.rawUrl, esTrack.label, esTrack.srclang || 'es', esTrack.id, true);
+            } else {
+              searchOpenSubtitles(true);
+            }
           } else {
             disableSubtitles(true);
           }
@@ -6246,7 +6257,7 @@
         if (spinner) spinner.classList.remove('hidden');
         if (actions) { actions.classList.add('hidden'); actions.innerHTML = ''; }
         overlay.classList.remove('hidden');
-        document.getElementById('overlay-msg').textContent = `Extrayendo stream directo del episodio ${episodeNumber}...`;
+        document.getElementById('overlay-msg').textContent = `Cargando episodio ${episodeNumber}...`;
       } else {
         overlay.classList.add('hidden');
       }
@@ -6278,13 +6289,19 @@
           .filter(t => Boolean(t?.isDirect) && (t?.kind === 'mp4' || t?.kind === 'hls') && t?.codecHint !== 'hevc' && !isHevcOrUnsupportedHint(`${t?.quality || ''} ${t?.rawUrl || ''}`))
           .map((t, idx) => ({
             id: t.id || `track-${idx}`,
-            label: `${getAudioLabel(t.audio || 'jp-sub')} (${t.quality || 'Auto'})`,
+            provider: t.provider || '',
+            label: `${t.cleanRaw ? 'Original JP (Limpio)' : getAudioLabel(t.audio || 'jp-sub')} (${t.quality || 'Auto'})`,
             audio: t.audio || 'jp-sub',
             quality: t.quality || 'Auto',
             kind: t.kind === 'hls' ? 'hls' : 'mp4',
             codecHint: t.codecHint || 'unknown',
             url: t.streamUrl || t.rawUrl,
             rawUrl: t.rawUrl || t.streamUrl,
+            referer: t.referer || '',
+            cleanRaw: Boolean(t.cleanRaw),
+            embeddedSubtitles: Array.isArray(t.embeddedSubtitles) ? t.embeddedSubtitles : [],
+            intro: t.intro || null,
+            outro: t.outro || null,
             mode: 'video',
             isDirect: true
           }))
@@ -7703,11 +7720,13 @@
       document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HD sin anuncios...';
 
       destroyHls();
+      const activeSrcMeta = getActiveSourceObj();
+      const proxyRefParam = activeSrcMeta?.referer ? `&ref=${encodeURIComponent(activeSrcMeta.referer)}` : '';
       const effectiveUrl = triedProxy
         ? (streamUrl.startsWith('/api/')
             ? streamUrl
             : (backendOk
-                ? `/api/proxy/media?url=${encodeURIComponent(streamUrl)}`
+                ? `/api/proxy/media?url=${encodeURIComponent(streamUrl)}${proxyRefParam}`
                 : (CONFIG.proxyUrl ? buildProxyUrl(streamUrl) : streamUrl)))
         : streamUrl;
 
@@ -7737,6 +7756,13 @@
         if (state.sources.length > 1 && state.activeSourceIdx + 1 < state.sources.length) {
           state.activeSourceIdx += 1;
           renderServersBar();
+          // Re-sync subtitle overlay mode when switching from cleanRaw video to hardsubbed fallback
+          if (!state.manualSubtitleChoice && !getActiveSourceObj()?.cleanRaw && state.langMode === 'ES') {
+            disableSubtitles(true);
+          } else {
+            state.lastRenderedSubKey = '';
+            syncHtmlSubtitleCue(video.currentTime || 0);
+          }
           playActiveSource();
           return;
         }
@@ -7765,7 +7791,15 @@
       };
 
       if (isHlsStream && typeof Hls !== 'undefined' && Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true });
+        const hls = new Hls({
+          enableWorker: true,
+          manifestLoadingTimeOut: 4500,
+          manifestLoadingMaxRetry: 1,
+          levelLoadingTimeOut: 5000,
+          levelLoadingMaxRetry: 1,
+          fragLoadingTimeOut: 7000,
+          fragLoadingMaxRetry: 2,
+        });
         state.hlsInstance = hls;
         hls.loadSource(effectiveUrl);
         hls.attachMedia(video);
@@ -8058,9 +8092,10 @@
         }
 
         // Regla limpia anti-subtítulos dobles:
-        // - En modo ES con vídeo que ya trae subs en español incrustados (hardsub), NO poner otro subtítulo encima automáticamente.
-        // - En modo AR con audio japonés, activar automáticamente la pista Árabe mejor sincronizada (o Sync ES/EN verificada) con barra oscura opaca.
+        // - Si el vídeo es Original JP limpio (cleanRaw, sin hardsubs incrustados), activar automáticamente ES o AR según el header.
+        // - Si es respaldo con subs en español incrustados (hardsub), NO duplicar ES encima; en modo AR activar Árabe con barra oscura opaca.
         const isJapaneseAudio = state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto';
+        const isCleanRaw = Boolean(getActiveSourceObj()?.cleanRaw);
         if (isJapaneseAudio && !state.manualSubtitleChoice) {
           if (state.langMode === 'AR') {
             const arTrack = tracks.find(t => t.id === state.recommendedArId)
@@ -8072,8 +8107,18 @@
             } else if (!arTrack) {
               disableSubtitles(true);
             }
+          } else if (isCleanRaw) {
+            const esTrack = tracks.find(t => t.id === state.recommendedEsId)
+              || tracks.find(t => (t.srclang === 'es-419' || t.srclang === 'es') && t.recommended)
+              || tracks.find(t => t.srclang === 'es-419' || t.srclang === 'es')
+              || null;
+            if (esTrack && state.activeSubtitleId !== esTrack.id) {
+              await activateRemoteSubtitle(esTrack.vttUrl || esTrack.rawUrl, esTrack.label, esTrack.srclang || 'es', esTrack.id, true);
+            } else if (!esTrack) {
+              disableSubtitles(true);
+            }
           } else {
-            // Modo ES normal: dejar overlay limpio sin duplicar subtítulos encima de los del vídeo
+            // Respaldo con hardsub español: dejar overlay limpio sin duplicar subtítulos encima de los del vídeo
             disableSubtitles(true);
           }
         }

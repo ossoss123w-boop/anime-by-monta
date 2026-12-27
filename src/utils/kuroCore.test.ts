@@ -542,6 +542,8 @@ import {
   parseSubtitleCueStarts,
   computeSubtitleSyncMatch,
   shiftVttContent,
+  decryptMegaPlayEnc,
+  signMegaPlayCdnUrl,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -692,4 +694,19 @@ Line two`;
   assert.ok(shiftedBack.includes('00:00:00.000 --> 00:00:00.500'));
   assert.ok(shiftedBack.includes('00:00:55.250 --> 00:00:59.750'));
 });
+
+test('signMegaPlayCdnUrl signs master.m3u8 URLs with t=sub and HMAC-SHA256 token', async () => {
+  const raw = 'https://fetch1.nexabloom.top/anime/e7093313bd18aab07f36fbb18a54fdf7/0d40bd381a47ca97ffb9d8216e78620c/master.m3u8';
+  const signed = await signMegaPlayCdnUrl(raw, 'sub', 1700000000);
+  assert.ok(signed.includes('?t=sub&token='), `unexpected signed url: ${signed}`);
+  const token = decodeURIComponent(new URL(signed).searchParams.get('token') || '');
+  const parts = token.split('.');
+  assert.equal(parts.length, 2);
+  const payload = atob(parts[0].replace(/-/g, '+').replace(/_/g, '/'));
+  assert.equal(payload, '1700000090|e7093313bd18aab07f36fbb18a54fdf7/0d40bd381a47ca97ffb9d8216e78620c');
+
+  // Decrypt invalid payload returns null cleanly instead of throwing
+  assert.equal(await decryptMegaPlayEnc('not-valid-b64'), null);
+});
+
 

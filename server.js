@@ -345,7 +345,7 @@ async function resolveGlobalAnimeContext(slug, titleHint) {
   let malId = null;
   let anilistId = null;
   const shortTitle = cleanTitle.split(/[:–—]| - /)[0]?.trim() || cleanTitle;
-  const [alResult, jikanResult] = await Promise.all([
+  const [alResult] = await Promise.all([
     fetchWithTimeout(
       UPSTREAM.meta,
       {
@@ -356,10 +356,10 @@ async function resolveGlobalAnimeContext(slug, titleHint) {
           variables: { s: cleanTitle || cleanSlug.replace(/-/g, " ") }
         })
       },
-      4500
-    ).then((r) => r.ok ? r.json() : null).catch(() => null),
-    fetchJsonUpstream(`${UPSTREAM.jikan}/anime?q=${encodeURIComponent(shortTitle)}&limit=2`, {}, 4500).catch(() => null)
+      3500
+    ).then((r) => r.ok ? r.json() : null).catch(() => null)
   ]);
+  const jikanResult = !alResult?.data?.Media ? await fetchJsonUpstream(`${UPSTREAM.jikan}/anime?q=${encodeURIComponent(shortTitle)}&limit=2`, {}, 1800).catch(() => null) : null;
   const alMedia = alResult?.data?.Media;
   if (alMedia) {
     if (alMedia.id) anilistId = alMedia.id;
@@ -983,7 +983,7 @@ async function resolveEpisodeForAllTracks(params) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
   const ctx = await resolveGlobalAnimeContext(params.slug, params.title);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
-  const cacheKey = `resolve-v3:${cleanSlug}:${epNum}`;
+  const cacheKey = `resolve-v4:${cleanSlug}:${epNum}`;
   const cached = !params.forceRefresh ? getCached(cacheKey) : null;
   let allTracks;
   let diagnostics;
@@ -1262,14 +1262,61 @@ async function resolveEpisodeForAllTracks(params) {
         detail: count > 0 ? `${count} embeds AR` : errMsg || "Sin coincidencia AR o protegido por Cloudflare"
       });
     })();
+    let megaPlayTrack = null;
+    const megaPlayTask = (async () => {
+      const t0 = Date.now();
+      const mp = await resolveMegaPlayData(ctx.malId, ctx.anilistId, epNum);
+      if (mp?.signedM3u8Url) {
+        megaPlayTrack = {
+          id: `megaplay-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
+          audio: "jp-sub",
+          provider: "Original JP (Clean)",
+          quality: "1080p",
+          kind: "hls",
+          codecHint: "h264",
+          streamUrl: mp.signedM3u8Url,
+          rawUrl: mp.signedM3u8Url,
+          referer: "https://megaplay.buzz/",
+          isDirect: true,
+          cleanRaw: true,
+          embeddedSubtitles: mp.subtitles,
+          intro: mp.intro,
+          outro: mp.outro
+        };
+        const hasEs = mp.subtitles.some((s) => s.srclang === "es" || s.srclang === "es-419");
+        const hasAr = mp.subtitles.some((s) => s.srclang === "ar");
+        recordDiag({
+          provider: "Original JP (Clean)",
+          audio: "jp-sub",
+          status: "ok",
+          latencyMs: Date.now() - t0,
+          candidateCount: 1,
+          directCount: 1,
+          detail: `HLS limpio sin subt\xEDtulos incrustados \xB7 Subs: ${hasEs ? "ES\u2713" : "ES\u2014"} ${hasAr ? "AR\u2713" : "AR\u2014"} (${mp.subtitles.length} pistas)`
+        });
+      } else {
+        recordDiag({
+          provider: "Original JP (Clean)",
+          audio: "jp-sub",
+          status: "no_match",
+          latencyMs: Date.now() - t0,
+          candidateCount: 0,
+          directCount: 0,
+          detail: "Sin stream limpio para este ID/episodio"
+        });
+      }
+    })();
+    const skipSlowAr = params.requestedAudio !== "ar";
+    const fastArTask = skipSlowAr ? Promise.resolve() : arTask;
     await Promise.all([
+      megaPlayTask,
       av1MainTask,
       av1DubTask(["-latino", "-audio-latino"], "es-lat", "AnimeAV1 Latino"),
       av1DubTask(["-castellano"], "es-cast", "AnimeAV1 Castellano"),
       tioTask,
       monosTask,
       flvJkTask,
-      arTask
+      fastArTask
     ]);
     const isYourUploadLike = (s) => /yourupload|vidcache\.net/i.test(s);
     const extractScore = (u, name) => {
@@ -1287,7 +1334,7 @@ async function resolveEpisodeForAllTracks(params) {
       return 45;
     };
     candidates.sort((a, b) => extractScore(b.url, b.name) - extractScore(a.url, a.name));
-    const topCandidates = candidates.slice(0, 20);
+    const topCandidates = candidates.slice(0, 8);
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
         const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
@@ -1330,7 +1377,8 @@ async function resolveEpisodeForAllTracks(params) {
       ...dedupList.slice(probeLimit)
     ];
     const browserCompat = probedAll.filter((t) => t.codecHint !== "hevc");
-    allTracks = browserCompat.sort(preSort);
+    const sortedBackups = browserCompat.sort(preSort);
+    allTracks = megaPlayTrack ? [megaPlayTrack, ...sortedBackups] : sortedBackups;
     for (const diag of diagnostics) {
       diag.directCount = allTracks.filter((t) => t.audio === diag.audio).length;
     }
@@ -1398,6 +1446,164 @@ async function resolveEpisodeForAllTracks(params) {
     allTracksCount: allTracks.length,
     diagnostics
   };
+}
+var MEGAPLAY_ENC_KEY = "i?LMTAx0Q6,:}50U";
+var MEGAPLAY_ENC_IV = "W0;27ToaUpl_P%'c";
+var MEGAPLAY_CDN_SECRET = "MpCdnT0k3n!9f2K#xQ7vL5mR8wN1pY4s";
+function mpB64UrlEncode(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function mpB64UrlDecode(str) {
+  let b64 = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const rem = b64.length % 4;
+  if (rem) b64 += "====".slice(rem);
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function decryptMegaPlayEnc(encPayload) {
+  if (!encPayload || !globalThis.crypto?.subtle) return null;
+  try {
+    const encoder = new TextEncoder();
+    const rawKey = new Uint8Array(32);
+    rawKey.set(encoder.encode(MEGAPLAY_ENC_KEY).subarray(0, 32));
+    const iv = encoder.encode(MEGAPLAY_ENC_IV).subarray(0, 16);
+    const key = await globalThis.crypto.subtle.importKey("raw", rawKey, { name: "AES-CBC" }, false, ["decrypt"]);
+    const decrypted = await globalThis.crypto.subtle.decrypt(
+      { name: "AES-CBC", iv },
+      key,
+      mpB64UrlDecode(encPayload)
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted));
+    return parsed && typeof parsed.file === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+async function signMegaPlayCdnUrl(rawM3u8Url, audioType = "sub", nowSec) {
+  if (!rawM3u8Url) return "";
+  let signed = rawM3u8Url;
+  if (/\/master\.m3u8(?:\?|$)/i.test(signed) && !/[?&]t=/.test(signed)) {
+    signed += (signed.includes("?") ? "&" : "?") + `t=${audioType}`;
+  }
+  if (/[?&]token=/.test(signed) || !globalThis.crypto?.subtle) return signed;
+  const m = signed.match(/\/([a-f0-9]{32})\/([a-f0-9]{32})\//i);
+  if (!m) return signed;
+  try {
+    const exp = (nowSec ?? Math.floor(Date.now() / 1e3)) + 90;
+    const payload = `${exp}|${m[1].toLowerCase()}/${m[2].toLowerCase()}`;
+    const encoder = new TextEncoder();
+    const key = await globalThis.crypto.subtle.importKey(
+      "raw",
+      encoder.encode(MEGAPLAY_CDN_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sig = await globalThis.crypto.subtle.sign("HMAC", key, encoder.encode(payload));
+    const token = `${mpB64UrlEncode(encoder.encode(payload))}.${mpB64UrlEncode(sig)}`;
+    return `${signed}${signed.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+  } catch {
+    return signed;
+  }
+}
+function classifyMegaPlaySubtitle(label, fileUrl) {
+  const hay = `${label} ${fileUrl}`.toLowerCase();
+  if (/arabic|_ara\b|\/ara-/.test(hay)) return { lang: "ara", srclang: "ar", name: "\xC1rabe" };
+  if (/spanish.*latin|latin.*spa|_lat\b/.test(hay)) return { lang: "lat", srclang: "es-419", name: "Espa\xF1ol Latino" };
+  if (/spanish.*castil|spanish.*europe|espanol\(espana\)/.test(hay)) return { lang: "spa", srclang: "es", name: "Espa\xF1ol (Espa\xF1a)" };
+  if (/spanish|_spa\b|\/spa-/.test(hay)) return { lang: "spa", srclang: "es", name: "Espa\xF1ol" };
+  if (/english|_eng\b|\/eng-/.test(hay)) return { lang: "eng", srclang: "en", name: "Ingl\xE9s" };
+  if (/french|_fre\b|\/fre-|\/fra-/.test(hay)) return { lang: "fra", srclang: "fr", name: "Franc\xE9s" };
+  if (/portuguese.*braz|brazilian.*por/.test(hay)) return { lang: "pob", srclang: "pt-BR", name: "Portugu\xE9s (Brasil)" };
+  if (/portuguese|_por\b|\/por-/.test(hay)) return { lang: "por", srclang: "pt", name: "Portugu\xE9s" };
+  if (/italian|_ita\b|\/ita-/.test(hay)) return { lang: "ita", srclang: "it", name: "Italiano" };
+  if (/german|_ger\b|\/ger-|\/deu-/.test(hay)) return { lang: "deu", srclang: "de", name: "Alem\xE1n" };
+  return null;
+}
+async function resolveMegaPlayData(malId, anilistId, epNum) {
+  const idKey = malId ? `mal:${malId}` : anilistId ? `ani:${anilistId}` : "";
+  if (!idKey) return null;
+  const cacheKey = `mp-v1:${idKey}:${epNum}`;
+  const cached = getCached(cacheKey);
+  if (cached) {
+    if (cached === "none") return null;
+    const signedM3u8Url = await signMegaPlayCdnUrl(cached.rawM3u8Url, "sub");
+    return { ...cached, signedM3u8Url };
+  }
+  const pageCandidates = [];
+  if (malId) pageCandidates.push(`https://megaplay.buzz/stream/mal/${malId}/${epNum}/sub`);
+  if (anilistId) pageCandidates.push(`https://megaplay.buzz/stream/ani/${anilistId}/${epNum}/sub`);
+  for (const pageUrl of pageCandidates) {
+    try {
+      const pageRes = await fetchWithTimeout(
+        pageUrl,
+        { headers: { "User-Agent": BROWSER_UA, Referer: "https://hianime.to/" } },
+        2800
+      );
+      if (!pageRes.ok) continue;
+      const html = await pageRes.text();
+      const dataId = html.match(/data-id="([^"]+)"/)?.[1];
+      if (!dataId) continue;
+      const srcRes = await fetchWithTimeout(
+        `https://megaplay.buzz/stream/getSources?id=${encodeURIComponent(dataId)}&platform=OTHER&st=other`,
+        {
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Referer: pageUrl,
+            "X-Requested-With": "XMLHttpRequest",
+            Accept: "application/json"
+          }
+        },
+        3e3
+      );
+      if (!srcRes.ok) continue;
+      const json = await srcRes.json();
+      const decrypted = json.enc ? await decryptMegaPlayEnc(json.enc) : json.sources || null;
+      const rawM3u8Url = isSafeExternalUrl(decrypted?.file || "");
+      if (!rawM3u8Url) continue;
+      const subtitles = [];
+      const seenUrl = /* @__PURE__ */ new Set();
+      const seenLangLabel = /* @__PURE__ */ new Set();
+      const rawTracks = (json.tracks || []).filter((tr) => tr?.file && tr.kind !== "thumbnails");
+      rawTracks.sort((a, b) => (/\.vtt(\?|$)/i.test(a.file || "") ? 0 : 1) - (/\.vtt(\?|$)/i.test(b.file || "") ? 0 : 1));
+      for (const tr of rawTracks) {
+        const safeSub = isSafeExternalUrl(tr.file || "");
+        if (!safeSub || seenUrl.has(safeSub)) continue;
+        if (/\.ass(\?|$)/i.test(safeSub)) continue;
+        const cls = classifyMegaPlaySubtitle(tr.label || "", safeSub);
+        if (!cls) continue;
+        const dedupKey = `${cls.srclang}:${cls.name}`;
+        if (seenLangLabel.has(dedupKey)) continue;
+        seenUrl.add(safeSub);
+        seenLangLabel.add(dedupKey);
+        subtitles.push({
+          lang: cls.lang,
+          srclang: cls.srclang,
+          label: cls.name,
+          url: safeSub
+        });
+      }
+      const signedM3u8Url = await signMegaPlayCdnUrl(rawM3u8Url, "sub");
+      const result = {
+        rawM3u8Url,
+        signedM3u8Url,
+        subtitles,
+        intro: json.intro && json.intro.end > json.intro.start ? json.intro : void 0,
+        outro: json.outro && json.outro.end > json.outro.start ? json.outro : void 0
+      };
+      setCached(cacheKey, result, 15 * 60 * 1e3);
+      return result;
+    } catch {
+      continue;
+    }
+  }
+  setCached(cacheKey, "none", 5 * 60 * 1e3);
+  return null;
 }
 var SUB_LANG_CATALOG = {
   spa: { srclang: "es", name: "Espa\xF1ol", priority: 1 },
@@ -1859,15 +2065,117 @@ async function handleApiRequest(request, url) {
       return 1;
     };
     const season = rawSeasonParam > 1 ? rawSeasonParam : detectSeasonFromTitle(title);
-    const cacheKey = `subs-v4:${malId}:${title.toLowerCase()}:${formatHint}:${season}:${ep}`;
+    const cacheKey = `subs-v5:${malId}:${title.toLowerCase()}:${formatHint}:${season}:${ep}`;
     const cached = getCached(cacheKey);
     if (cached) return jsonResponse(cached);
     try {
       let detectedFormat = formatHint;
-      if ((!malId || !detectedFormat) && title) {
+      let anilistId = null;
+      if (!malId && title) {
         const ctx = await resolveGlobalAnimeContext("", title);
         if (!malId && ctx.malId) malId = String(ctx.malId);
+        if (ctx.anilistId) anilistId = ctx.anilistId;
         if (!detectedFormat && ctx.format !== "UNKNOWN") detectedFormat = ctx.format;
+      }
+      if (!malId && !anilistId) {
+        return jsonResponse({ success: true, tracks: [], reason: "no_mal_id", likelyHardsub: true });
+      }
+      const mp = await resolveMegaPlayData(malId ? Number(malId) : null, anilistId, ep);
+      if (mp && mp.subtitles.length > 0) {
+        const mpTracks = [];
+        const langCount = /* @__PURE__ */ new Map();
+        for (let i = 0; i < mp.subtitles.length; i++) {
+          const s = mp.subtitles[i];
+          const n = (langCount.get(s.srclang) || 0) + 1;
+          langCount.set(s.srclang, n);
+          const pr = s.srclang === "es" ? 1 : s.srclang === "es-419" ? 2 : s.srclang === "ar" ? 3 : s.srclang === "en" ? 4 : 10;
+          mpTracks.push({
+            id: `mp-${s.srclang}-${n}-${i}`,
+            lang: s.lang,
+            srclang: s.srclang,
+            label: s.label,
+            priority: pr,
+            rawUrl: s.url,
+            vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(s.url)}`,
+            syncScore: 1,
+            autoOffsetSec: 0,
+            coverageRatio: 1,
+            recommended: false
+          });
+        }
+        const natEs = mpTracks.find((t) => t.srclang === "es-419") || mpTracks.find((t) => t.srclang === "es");
+        const natAr = mpTracks.find((t) => t.srclang === "ar");
+        const natEn = mpTracks.find((t) => t.srclang === "en");
+        let recEsId = natEs?.id || "";
+        let recArId = natAr?.id || "";
+        if (natEs) {
+          natEs.recommended = true;
+          natEs.label = `${natEs.label} \u2713 Sync`;
+        } else {
+          const src = natEn || natAr || mpTracks[0];
+          if (src) {
+            const tr = {
+              id: `mp-auto-es-${src.id}`,
+              lang: "spa",
+              srclang: "es",
+              label: `Espa\xF1ol (Sync ${src.label} \u2713)`,
+              priority: 1,
+              rawUrl: src.rawUrl,
+              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=es`,
+              autoTranslated: true,
+              syncScore: 1,
+              autoOffsetSec: 0,
+              coverageRatio: 1,
+              recommended: true
+            };
+            mpTracks.push(tr);
+            recEsId = tr.id;
+          }
+        }
+        if (natAr) {
+          natAr.recommended = true;
+          natAr.label = `${natAr.label} \u2713 Sync`;
+        } else {
+          const src = natEs || natEn || mpTracks[0];
+          if (src) {
+            const tr = {
+              id: `mp-auto-ar-${src.id}`,
+              lang: "ara",
+              srclang: "ar",
+              label: `\xC1rabe (Sync ${src.label} \u2713)`,
+              priority: 3,
+              rawUrl: src.rawUrl,
+              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=ar`,
+              autoTranslated: true,
+              syncScore: 1,
+              autoOffsetSec: 0,
+              coverageRatio: 1,
+              recommended: true
+            };
+            mpTracks.push(tr);
+            recArId = tr.id;
+          }
+        }
+        mpTracks.sort((a, b) => {
+          if (a.id === recEsId) return -1;
+          if (b.id === recEsId) return 1;
+          if (a.id === recArId) return -1;
+          if (b.id === recArId) return 1;
+          return a.priority - b.priority;
+        });
+        const mpPayload = {
+          success: true,
+          source: "megaplay-exact",
+          malId,
+          season,
+          format: detectedFormat || "UNKNOWN",
+          likelyHardsub: false,
+          recommendedArId: recArId,
+          recommendedEsId: recEsId,
+          tracks: mpTracks
+        };
+        setCached(cacheKey, mpPayload, 20 * 60 * 1e3);
+        return jsonResponse(mpPayload);
       }
       if (!malId) {
         return jsonResponse({ success: true, tracks: [], reason: "no_mal_id", likelyHardsub: true });
@@ -1875,14 +2183,15 @@ async function handleApiRequest(request, url) {
       const armData = await fetchJsonUpstream(
         `${UPSTREAM.arm}/api/v2/ids?source=myanimelist&id=${encodeURIComponent(malId)}`,
         {},
-        5500
+        4500
       ).catch(() => null);
       const imdb = armData?.imdb || "";
       if (!imdb) {
         return jsonResponse({ success: true, tracks: [], malId, reason: "no_imdb_id", likelyHardsub: true });
       }
-      const querySubEndpoint = (path2) => fetchJsonUpstream(`${UPSTREAM.subs}${path2}`, {}, 7e3).catch(() => null);
+      const querySubEndpoint = (path2) => fetchJsonUpstream(`${UPSTREAM.subs}${path2}`, {}, 5500).catch(() => null);
       const isMovie = detectedFormat === "MOVIE" || /movie|pelicula|película/i.test(detectedFormat);
+      const isExplicitSequelTitle = /\b(?:\d+(?:st|nd|rd|th)\s+season|(?:season|temporada)\s*[2-9]\d*|s[2-9]\d*|ii|iii|iv)\b/i.test(title);
       const collectedSubs = [];
       const seenSubUrls = /* @__PURE__ */ new Set();
       const mergeSubs = (resp) => {
@@ -1902,7 +2211,7 @@ async function handleApiRequest(request, url) {
         mergeSubs(await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:${season}:${ep}.json`));
         const hasEs = collectedSubs.some((s) => /^(spa|lat|es)$/i.test(String(s.lang || "")));
         const hasAr = collectedSubs.some((s) => /^(ara|ar)$/i.test(String(s.lang || "")));
-        if ((!collectedSubs.length || !hasEs && !hasAr) && season !== 1) {
+        if ((!collectedSubs.length || !hasEs && !hasAr) && season !== 1 && !isExplicitSequelTitle) {
           mergeSubs(await querySubEndpoint(`/subtitles/series/${encodeURIComponent(imdb)}:1:${ep}.json`));
         }
         if (!collectedSubs.length && ep === 1) {
@@ -2060,7 +2369,7 @@ async function handleApiRequest(request, url) {
     const rawOff = parseFloat(url.searchParams.get("off") || "0");
     const offsetSec = Number.isFinite(rawOff) ? Math.max(-120, Math.min(120, Math.round(rawOff * 10) / 10)) : 0;
     if (!rawUrl) return new Response("WEBVTT\n\n", { status: 400 });
-    const cacheKey = `vtt-v3:${rawUrl}:${targetLang || "orig"}:${offsetSec}`;
+    const cacheKey = `vtt-v4:${rawUrl}:${targetLang || "orig"}:${offsetSec}`;
     const cached = getCached(cacheKey);
     if (cached) {
       return new Response(cached, {
@@ -2073,8 +2382,15 @@ async function handleApiRequest(request, url) {
       });
     }
     try {
-      const text = await fetchTextUpstream(rawUrl, {}, 9e3);
+      const subHeaders = /mysubsplay|megaplay/i.test(rawUrl) ? { Referer: "https://megaplay.buzz/", Origin: "https://megaplay.buzz" } : {};
+      const text = await fetchTextUpstream(rawUrl, subHeaders, 9e3);
       let vtt = srtToCleanVtt(text);
+      if (!vtt.includes("-->")) {
+        return new Response("WEBVTT\n\n", {
+          status: 502,
+          headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*" }
+        });
+      }
       if (Math.abs(offsetSec) >= 0.1) {
         vtt = shiftVttContent(vtt, offsetSec);
       }
