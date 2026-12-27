@@ -1136,7 +1136,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 0.75rem;
-      z-index: 6;
+      z-index: 11;
       pointer-events: none;
       transition: opacity 0.24s var(--ease-out), transform 0.24s var(--ease-out);
     }
@@ -1198,7 +1198,7 @@
       display: flex;
       flex-direction: column;
       gap: 0.55rem;
-      z-index: 8;
+      z-index: 12;
       opacity: 1;
       transform: translate3d(0, 0, 0);
       transition: opacity 0.26s var(--ease-out), transform 0.26s var(--ease-out);
@@ -1370,7 +1370,7 @@
       border-radius: 14px;
       box-shadow: 0 22px 54px rgba(0, 0, 0, 0.88);
       padding: 0.55rem;
-      z-index: 12;
+      z-index: 14;
       color: #ffffff;
       display: flex;
       flex-direction: column;
@@ -1504,15 +1504,15 @@
     .player-overlay {
       position: absolute;
       inset: 0;
-      background: rgba(8, 9, 12, 0.94);
+      background: rgba(8, 9, 12, 0.92);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: 1.5rem;
+      padding: 2rem 1.5rem 5.4rem;
       gap: 0.85rem;
-      z-index: 10;
+      z-index: 9;
     }
 
     /* CRUNCHYROLL ORANGE-TO-GOLD SPLIT PAYWALL */
@@ -2942,6 +2942,9 @@
       resolvedBaseUrl: null,
       deadBases: new Set(),
       resolvingBasePromise: null,
+      hasBackendApi: null,
+      hasBackendApiCheckedAt: 0,
+      hasBackendApiPromise: null,
       useByUrlForFilters: true,
       preferImageProxy: (() => {
         try { return sessionStorage.getItem('bymonta_prefer_img_proxy_v1') === '1'; } catch { return false; }
@@ -3200,15 +3203,78 @@
       }
     }
 
+    async function hasSameOriginBackend(force = false) {
+      const now = Date.now();
+      if (!force && state.hasBackendApi === true) return true;
+      if (!force && state.hasBackendApi === false && now - state.hasBackendApiCheckedAt < 60000) return false;
+      if (state.hasBackendApiPromise) return state.hasBackendApiPromise;
+
+      state.hasBackendApiPromise = (async () => {
+        try {
+          const res = await fetchWithTimeout('/api/health', { cache: 'no-store', headers: { Accept: 'application/json' } }, 3500);
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const j = await res.json();
+            if (j && j.ok) {
+              state.hasBackendApi = true;
+              state.hasBackendApiCheckedAt = Date.now();
+              return true;
+            }
+          }
+        } catch {}
+        state.hasBackendApi = false;
+        state.hasBackendApiCheckedAt = Date.now();
+        return false;
+      })();
+
+      try {
+        return await state.hasBackendApiPromise;
+      } finally {
+        state.hasBackendApiPromise = null;
+      }
+    }
+
+    async function fetchBackendJson(pathAndQuery, timeoutMs = 20000) {
+      const okBackend = await hasSameOriginBackend();
+      if (!okBackend) return null;
+      try {
+        return await fetchJsonOnce(pathAndQuery, { cache: 'no-store', timeoutMs, headers: buildApiHeaders() });
+      } catch {
+        return null;
+      }
+    }
+
+    async function fetchAniListGraphQL(query, variables = {}, timeoutMs = 7000) {
+      hydrateProviderNet();
+      const endpoints = [NET.meta, NET.remoteMeta || 'https://graphql.anilist.co']
+        .filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+      for (const ep of endpoints) {
+        try {
+          const res = await fetchWithTimeout(ep, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ query, variables })
+          }, timeoutMs);
+          const ct = res.headers.get('content-type') || '';
+          if (!res.ok || !ct.includes('application/json')) continue;
+          return await res.json();
+        } catch {}
+      }
+      return null;
+    }
+
     function getApiCandidates() {
       const list = [CONFIG.apiUrl, CONFIG.fallbackApiUrl]
         .map(u => (u === null || u === undefined ? '' : String(u)).replace(/\/+$/, ''))
         .filter((u, idx, arr) => arr.indexOf(u) === idx && !state.deadBases.has(u));
-      return list.length ? list : [''];
+      if (list.length) return list;
+      return [CONFIG.fallbackApiUrl || ''].filter((u, idx, arr) => arr.indexOf(u) === idx);
     }
 
     async function resolveHealthyBase() {
-      if (state.resolvedBaseUrl !== null) return state.resolvedBaseUrl;
+      if (state.resolvedBaseUrl !== null && !state.deadBases.has(state.resolvedBaseUrl)) {
+        return state.resolvedBaseUrl;
+      }
       const candidates = getApiCandidates();
       if (candidates.length <= 1) {
         state.resolvedBaseUrl = candidates[0] ?? '';
@@ -3218,6 +3284,13 @@
 
       state.resolvingBasePromise = (async () => {
         for (const base of candidates) {
+          if (base === '') {
+            const backendOk = await hasSameOriginBackend();
+            if (!backendOk) {
+              state.deadBases.add('');
+              continue;
+            }
+          }
           try {
             const json = await tryFetchJson(`${base}/api/list/latest-episodes`, {
               method: 'GET',
@@ -3229,10 +3302,10 @@
               return base;
             }
           } catch (e) {
-            state.deadBases.add(base);
+            if (base === '') state.deadBases.add(base);
           }
         }
-        return candidates[0] ?? '';
+        return candidates[candidates.length - 1] ?? '';
       })();
 
       try {
@@ -3253,14 +3326,18 @@
         return cached;
       }
 
-      const candidates = getApiCandidates();
-      const baseUrls = state.resolvedBaseUrl !== null
-        ? [state.resolvedBaseUrl, ...candidates.filter(u => u !== state.resolvedBaseUrl)]
-        : candidates;
-
-      if (!baseUrls.length) {
-        baseUrls.push('');
+      const baseUrls = [];
+      const fallbackClean = String(CONFIG.fallbackApiUrl || '').replace(/\/+$/, '');
+      if (state.resolvedBaseUrl !== null && !state.deadBases.has(state.resolvedBaseUrl)) {
+        baseUrls.push(state.resolvedBaseUrl);
       }
+      for (const b of getApiCandidates()) {
+        if (!baseUrls.includes(b)) baseUrls.push(b);
+      }
+      if (fallbackClean && !baseUrls.includes(fallbackClean)) {
+        baseUrls.push(fallbackClean);
+      }
+      if (!baseUrls.length) baseUrls.push('');
 
       const isVolatileEndpoint = endpoint === '/api/list/latest-episodes' || endpoint.startsWith('/api/anime/') || endpoint.startsWith('/api/episode/');
       const fetchOptions = {
@@ -3288,8 +3365,9 @@
           if (err.isApiJsonError && err.status === 404) {
             throw err;
           }
-          if (baseUrls.length > 1) {
-            state.deadBases.add(base);
+          if (base === '' && baseUrls.length > 1) {
+            // Solo marcar como no disponible same-origin si realmente no hay backend activo (HTML SPA)
+            state.deadBases.add('');
           }
         }
       }
@@ -3749,13 +3827,8 @@
           .map((m, i) => `m${i}: Page(perPage: 1) { media(search: ${JSON.stringify(m.title)}, type: ANIME) { bannerImage coverImage { extraLarge large } } }`)
           .join('\n');
         try {
-          const res = await fetchWithTimeout(NET.meta, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ query: `query {\n${queryFields}\n}` })
-          }, 7000);
-          if (!res.ok) continue;
-          const json = await res.json();
+          const json = await fetchAniListGraphQL(`query {\n${queryFields}\n}`, {}, 7000);
+          if (!json) continue;
           const data = json?.data || {};
           const toSave = [];
           batch.forEach((m, i) => {
@@ -3792,13 +3865,8 @@
         .map((m, i) => `m${i}: Page(perPage: 1) { media(search: ${JSON.stringify(m.title)}, type: ANIME) { bannerImage coverImage { extraLarge large } } }`)
         .join('\n');
       try {
-        const res = await fetchWithTimeout(NET.meta, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ query: `query {\n${queryFields}\n}` })
-        });
-        if (!res.ok) return;
-        const json = await res.json();
+        const json = await fetchAniListGraphQL(`query {\n${queryFields}\n}`, {}, 7000);
+        if (!json) return;
         const data = json?.data || {};
         const toSave = [];
         missing.forEach((m, i) => {
@@ -3830,14 +3898,8 @@
         const query = malId
           ? `query($id: Int) { Page(perPage: 1) { media(idMal: $id, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`
           : `query($s: String) { Page(perPage: 1) { media(search: $s, type: ANIME) { bannerImage coverImage { extraLarge large } } } }`;
-        const variables = malId ? { id: Number(malId) } : { s: title };
-        const res = await fetchWithTimeout(NET.meta, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ query, variables })
-        });
-        if (!res.ok) return null;
-        const json = await res.json();
+        const json = await fetchAniListGraphQL(query, variables, 7000);
+        if (!json) return null;
         const media = json?.data?.Page?.media?.[0];
         if (!media) return null;
         const art = {
@@ -4290,11 +4352,7 @@
       `;
       try {
         const responses = await Promise.all([1, 2, 3, 4].map(page =>
-          fetchWithTimeout(NET.meta, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ query, variables: { start, end, page } })
-          }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+          fetchAniListGraphQL(query, { start, end, page }, 7500).catch(() => null)
         ));
         const allRows = responses.flatMap(r => r?.data?.Page?.airingSchedules || []);
         const grouped = groupWeeklySchedule(allRows);
@@ -5207,8 +5265,9 @@
       state.activeSubtitleId = '';
       state.subtitleOffsetSec = 0;
       document.getElementById('player-settings-popover')?.classList.add('hidden');
-      document.getElementById('player-controls')?.classList.add('hidden');
-      document.getElementById('player-top-bar')?.classList.add('hidden');
+      document.getElementById('player-controls')?.classList.remove('hidden');
+      document.getElementById('player-top-bar')?.classList.remove('hidden');
+      document.getElementById('player-shell')?.classList.add('is-controls-visible');
 
       destroyHls();
       const video = document.getElementById('native-video');
@@ -5498,6 +5557,274 @@
       return bestIdx;
     }
 
+    function unpackDeanEdwardsClient(packedHtml) {
+      const m = String(packedHtml || '').match(
+        /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([^']*)'\.split\('\|'\)/
+      );
+      if (!m) return '';
+      try {
+        let p = m[1].replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+        const a = parseInt(m[2], 10);
+        let c = parseInt(m[3], 10);
+        const k = m[4].split('|');
+        const encodeBase = (num) => {
+          const first = num < a ? '' : encodeBase(Math.floor(num / a));
+          const rem = num % a;
+          return first + (rem > 35 ? String.fromCharCode(rem + 29) : rem.toString(36));
+        };
+        while (c--) {
+          if (k[c]) p = p.replace(new RegExp(`\\b${encodeBase(c)}\\b`, 'g'), k[c]);
+        }
+        return p;
+      } catch {
+        return '';
+      }
+    }
+
+    function inferTrackQualityClient(hint) {
+      const s = String(hint || '').toLowerCase();
+      if (s.includes('1080') || s.includes('fhd') || s.includes('full')) return '1080p';
+      if (s.includes('720') || s.includes('hd')) return '720p';
+      if (s.includes('480') || s.includes('sd') || s.includes('360')) return '480p';
+      if (s.includes('.m3u8')) return 'Auto';
+      return '720p';
+    }
+
+    function isBlockedHostClient(url) {
+      return /zilla-networks\.com|hqq\.tv|waaw\.|netu\.|embedgram|doubleclick|googlesyndication|adsterra|mega\.nz|1fichier\.com|mediafire\.com|rapidgator|mixdrop\.|streamtape\.|upstream\.to|pixeldrain\.com\/u\/|buzzheavier/i.test(String(url || ''));
+    }
+
+    function buildClientTrackUrl(rawMediaUrl, referer, useBackendProxy) {
+      if (useBackendProxy) {
+        const p = new URLSearchParams();
+        p.set('url', rawMediaUrl);
+        if (referer) p.set('ref', referer);
+        return `/api/proxy/media?${p.toString()}`;
+      }
+      if (/\.m3u8(\?|#|$)/i.test(rawMediaUrl)) {
+        return rawMediaUrl;
+      }
+      return CONFIG.proxyUrl ? buildProxyUrl(rawMediaUrl) : rawMediaUrl;
+    }
+
+    async function extractClientStreamsFromUrl(embedUrl, audio, useBackendProxy) {
+      const safe = NET.sanitizeHttpUrl(embedUrl, false);
+      if (!safe || isBlockedHostClient(safe)) return [];
+      const toTrack = (rawMediaUrl, qHint, ref) => {
+        const valid = NET.sanitizeHttpUrl(rawMediaUrl, false);
+        if (!valid || !isDirectVideoUrl(valid)) return null;
+        if (/\.jpg|\.jpeg|\.png|\.gif|\.webp|\.svg|\.vtt|\.srt|\.html|\.js|\.css|favicon|blank\.mp4/i.test(valid)) return null;
+        const kind = isHlsUrl(valid) ? 'hls' : 'mp4';
+        return {
+          id: `cli-${Math.random().toString(36).slice(2, 9)}`,
+          audio,
+          quality: inferTrackQualityClient(`${qHint} ${valid}`),
+          kind,
+          streamUrl: buildClientTrackUrl(valid, ref || safe, useBackendProxy),
+          rawUrl: valid,
+          isDirect: true
+        };
+      };
+
+      if (isDirectVideoUrl(safe)) {
+        const tr = toTrack(safe, '', safe);
+        return tr ? [tr] : [];
+      }
+
+      let html = '';
+      try {
+        html = await fetchProxiedText(safe, 6500, true);
+      } catch {
+        return [];
+      }
+      if (!html) return [];
+
+      const unpacked = unpackDeanEdwardsClient(html);
+      const corpus = unpacked ? `${html}\n${unpacked}` : html;
+      const out = [];
+      const seen = new Set();
+      const push = (cand, qHint = '', ref = safe) => {
+        let clean = decodeBasicEntities(String(cand || '').replace(/\\\//g, '/')).replace(/^["']|["']$/g, '').trim();
+        if (clean.startsWith('//')) clean = `https:${clean}`;
+        if (!clean || seen.has(clean)) return;
+        const tr = toTrack(clean, qHint, ref);
+        if (tr) {
+          seen.add(clean);
+          out.push(tr);
+        }
+      };
+
+      if (/ok\.ru/i.test(safe)) {
+        const optM = html.match(/data-options="([^"]+)"/i);
+        if (optM?.[1]) {
+          try {
+            const outer = JSON.parse(decodeBasicEntities(optM[1]));
+            const meta = outer?.flashvars?.metadata ? JSON.parse(outer.flashvars.metadata) : null;
+            if (meta?.hlsManifestUrl) push(meta.hlsManifestUrl, 'Auto', 'https://ok.ru/');
+            for (const v of meta?.videos || []) {
+              if (!v?.url) continue;
+              const q = v.name === 'full' ? '1080p' : v.name === 'hd' ? '720p' : v.name === 'sd' ? '480p' : v.name || '';
+              push(v.url, q, 'https://ok.ru/');
+            }
+          } catch {}
+        }
+      }
+
+      const sourceRe = /<source\b([^>]+)>/gi;
+      let sm;
+      while ((sm = sourceRe.exec(corpus)) !== null) {
+        const srcM = sm[1].match(/\bsrc=["']([^"']+)["']/i);
+        const lblM = sm[1].match(/\b(?:label|size|res)=["']([^"']+)["']/i);
+        if (srcM?.[1]) push(srcM[1], lblM?.[1] || '', safe);
+      }
+
+      const patterns = [
+        /video_source\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
+        /player\.src\(\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
+        /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+        /\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+        /["']?(?:file|hls|hls2|hls3|hls4|mp4|url|source)["']?\s*:\s*["']((?:https?:)?\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi
+      ];
+      for (const re of patterns) {
+        let pm;
+        while ((pm = re.exec(corpus)) !== null) {
+          if (pm[1]) push(pm[1], '', safe);
+        }
+      }
+
+      if (/voe\./i.test(safe)) {
+        const b64M = corpus.match(/['"]hls['"]\s*:\s*['"]([A-Za-z0-9+/=]{24,})['"]/i);
+        if (b64M?.[1]) {
+          try {
+            const decoded = atob(b64M[1]);
+            if (decoded.startsWith('http')) push(decoded, '1080p', safe);
+          } catch {}
+        }
+      }
+
+      if (!out.length) {
+        const genRe = /(https?:\/\/[^/\s"'<>\\]+\/[^\s"'<>\\]*?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?)/gi;
+        let gm;
+        while ((gm = genRe.exec(corpus)) !== null) push(gm[1], '', safe);
+      }
+      return out;
+    }
+
+    async function clientResolveEpisode(slug, epNum, titleHint, requestedAudio = 'auto') {
+      hydrateProviderNet();
+      const cleanSlug = String(slug || '').trim().replace(/-(latino|audio-latino|espanol-latino|castellano|sub-espanol|sub)$/i, '');
+      const cleanTitle = String(titleHint || cleanSlug.replace(/-/g, ' '))
+        .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
+        .trim();
+      const useBackendProxy = await hasSameOriginBackend();
+      const candidates = [];
+      const addCand = (name, url, audio) => {
+        const safe = NET.sanitizeHttpUrl(url, false);
+        if (!safe || isBlockedHostClient(safe)) return;
+        if (!candidates.some(c => c.url === safe && c.audio === audio)) {
+          candidates.push({ name: String(name || ''), url: safe, audio });
+        }
+      };
+      const classifyAudio = (t, fb = 'jp-sub') => {
+        const low = String(t || '').toLowerCase();
+        if (low.includes('castellano')) return 'es-cast';
+        if (low.includes('dub') || low.includes('latino')) return 'es-lat';
+        if (low.includes('ara') || low.includes('ar')) return 'ar';
+        return fb;
+      };
+
+      const fetchAv1Ep = async (s, defaultAudio, audioHint) => {
+        const base = String(CONFIG.fallbackApiUrl || '').replace(/\/+$/, '');
+        if (!base) return;
+        try {
+          const j = await tryFetchJson(`${base}/api/anime/${encodeURIComponent(s)}/${epNum}`, { fresh: true, timeoutMs: 8000 });
+          for (const emb of j?.data?.embeds || []) {
+            if (emb?.url) addCand(emb.name, emb.url, audioHint || classifyAudio(emb.type || 'SUB', defaultAudio));
+          }
+          for (const dl of j?.data?.downloads || []) {
+            if (dl?.url) addCand(dl.name, dl.url, audioHint || classifyAudio(dl.type || 'SUB', defaultAudio));
+          }
+        } catch {}
+      };
+
+      const fetchTio = async () => {
+        if (!CONFIG.tioanimeBase) return;
+        try {
+          let html = await fetchProxiedText(`${CONFIG.tioanimeBase}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`, 6000, true).catch(() => '');
+          let vids = parseTioAnimeEpisodeVideos(html);
+          if (!vids.length && cleanTitle) {
+            const sHtml = await fetchProxiedText(`${CONFIG.tioanimeBase}/directorio?q=${encodeURIComponent(cleanTitle)}`, 6000, true).catch(() => '');
+            const best = pickBestArabicTitleMatch(parseTioAnimeSearch(sHtml), cleanTitle);
+            if (best?.slug) {
+              html = await fetchProxiedText(`${CONFIG.tioanimeBase}/ver/${encodeURIComponent(best.slug)}-${epNum}`, 6000, true).catch(() => '');
+              vids = parseTioAnimeEpisodeVideos(html);
+            }
+          }
+          for (const v of vids) addCand(v.label || '', v.url, 'jp-sub');
+        } catch {}
+      };
+
+      await Promise.all([
+        fetchAv1Ep(slug, 'jp-sub', null),
+        fetchAv1Ep(`${cleanSlug}-latino`, 'es-lat', 'es-lat'),
+        fetchAv1Ep(`${cleanSlug}-castellano`, 'es-cast', 'es-cast'),
+        fetchTio()
+      ]);
+
+      const scoreCand = (c) => {
+        const s = `${c.url} ${c.name}`.toLowerCase();
+        if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 120;
+        if (s.includes('mp4upload')) return 108;
+        if (s.includes('yourupload')) return 104;
+        if (s.includes('ok.ru')) return 100;
+        if (s.includes('sendvid') || s.includes('bkvideo')) return 98;
+        if (s.includes('vidhide') || s.includes('streamwish') || s.includes('filemoon')) return 90;
+        return 45;
+      };
+      candidates.sort((a, b) => scoreCand(b) - scoreCand(a));
+      const top = candidates.slice(0, 12);
+      const extracted = await Promise.all(top.map(c => extractClientStreamsFromUrl(c.url, c.audio, useBackendProxy)));
+      const dedup = new Map();
+      for (const tr of extracted.flat()) {
+        const k = `${tr.audio}:${tr.rawUrl}`;
+        if (!dedup.has(k)) dedup.set(k, tr);
+      }
+      const qRank = { '1080p': 4, '720p': 3, Auto: 2, '480p': 1 };
+      const allTracks = [...dedup.values()].sort((a, b) => {
+        const qa = qRank[a.quality] || 0;
+        const qb = qRank[b.quality] || 0;
+        if (qa !== qb) return qb - qa;
+        return (a.kind === 'hls' ? -1 : 1) - (b.kind === 'hls' ? -1 : 1);
+      });
+
+      const audioOrder = ['jp-sub', 'es-lat', 'es-cast', 'ar'];
+      const availableAudios = audioOrder.map(id => {
+        const matching = allTracks.filter(t => t.audio === id);
+        return {
+          id,
+          label: AUDIO_LABELS[id] || id,
+          count: matching.length,
+          directCount: matching.length,
+          available: matching.length > 0
+        };
+      });
+
+      let activeAudio = requestedAudio && requestedAudio !== 'auto' ? requestedAudio : 'jp-sub';
+      if (requestedAudio === 'auto') {
+        const pref = availableAudios.find(a => a.id === 'jp-sub' && a.directCount > 0) || availableAudios.find(a => a.directCount > 0);
+        if (pref) activeAudio = pref.id;
+      }
+
+      return {
+        slug: cleanSlug,
+        ep: epNum,
+        title: cleanTitle,
+        activeAudio,
+        availableAudios,
+        tracks: allTracks.filter(t => t.audio === activeAudio)
+      };
+    }
+
     async function loadEpisode(episodeNumber, skipBroadcast = false, expectedLoadId = null) {
       const loadId = expectedLoadId != null ? expectedLoadId : ++state.activeLoadId;
       const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber);
@@ -5524,6 +5851,9 @@
         showPlayerPaywall('Todos los episodios y streams directos sin anuncios están bloqueados hasta introducir un código VIP.');
       } else {
         hidePlayerPaywall();
+        document.getElementById('player-controls')?.classList.remove('hidden');
+        document.getElementById('player-top-bar')?.classList.remove('hidden');
+        document.getElementById('player-shell')?.classList.add('is-controls-visible');
         window.BYMONTA_MEMBERSHIP?.recordEpisodeWatch?.(state.currentSlug, episodeNumber);
       }
 
@@ -5546,15 +5876,19 @@
 
       try {
         let resData = null;
-        try {
-          const resolveRes = await apiRequest(
-            `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}`,
-            { fresh: true, timeoutMs: 22000 }
-          );
+        const resolveRes = await fetchBackendJson(
+          `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}`,
+          22000
+        );
+        if (loadId !== state.activeLoadId) return;
+        resData = resolveRes?.data || null;
+
+        if (!resData || !Array.isArray(resData.tracks) || !resData.tracks.length) {
+          const clientData = await clientResolveEpisode(state.currentSlug, episodeNumber, titleHint, reqAudio);
           if (loadId !== state.activeLoadId) return;
-          resData = resolveRes?.data || null;
-        } catch {
-          resData = null;
+          if (clientData && (clientData.tracks?.length || !resData)) {
+            resData = clientData;
+          }
         }
 
         const rawTracks = Array.isArray(resData?.tracks) ? resData.tracks : [];
@@ -5573,7 +5907,7 @@
           }))
           .filter(s => Boolean(s.url));
 
-        // Respaldo solo de descargas directas MP4/HLS si la resolución principal no devolvió pistas
+        // Respaldo solo de descargas directas MP4/HLS si la resolución no devolvió pistas
         if (!sources.length) {
           const legacyRes = await apiRequest(
             `/api/anime/${encodeURIComponent(state.currentSlug)}/${encodeURIComponent(episodeNumber)}`,
@@ -5582,6 +5916,7 @@
           if (loadId !== state.activeLoadId) return;
           const epData = legacyRes?.data || {};
           state.currentEpisodeData = epData;
+          const useBackendProxy = await hasSameOriginBackend();
           const downloads = Array.isArray(epData.downloads) ? epData.downloads : [];
           downloads.forEach((dl, i) => {
             const cleanUrl = NET.sanitizeHttpUrl(dl?.url, false);
@@ -5592,7 +5927,7 @@
                 audio: 'jp-sub',
                 quality: '720p',
                 kind: isHlsUrl(cleanUrl) ? 'hls' : 'mp4',
-                url: cleanUrl,
+                url: buildClientTrackUrl(cleanUrl, '', useBackendProxy),
                 rawUrl: cleanUrl,
                 mode: 'video',
                 isDirect: true
@@ -5901,9 +6236,9 @@
         video.removeAttribute('src');
         video.classList.add('hidden');
       }
-      document.getElementById('player-controls')?.classList.add('hidden');
-      document.getElementById('player-top-bar')?.classList.add('hidden');
-      closePlayerSettings();
+      document.getElementById('player-controls')?.classList.remove('hidden');
+      document.getElementById('player-top-bar')?.classList.remove('hidden');
+      document.getElementById('player-shell')?.classList.add('is-controls-visible');
 
       const overlay = document.getElementById('player-overlay');
       const spinner = document.getElementById('overlay-spinner');
@@ -6594,7 +6929,7 @@
     }
 
     async function playInNativeVideo(rawStreamUrl, triedProxy = false) {
-      const streamUrl = NET.sanitizeHttpUrl(rawStreamUrl, true);
+      let streamUrl = NET.sanitizeHttpUrl(rawStreamUrl, true);
       const video = document.getElementById('native-video');
       const overlay = document.getElementById('player-overlay');
       const spinner = document.getElementById('overlay-spinner');
@@ -6604,6 +6939,7 @@
       video.classList.remove('hidden');
       document.getElementById('player-controls')?.classList.remove('hidden');
       document.getElementById('player-top-bar')?.classList.remove('hidden');
+      document.getElementById('player-shell')?.classList.add('is-controls-visible');
       if (actions) { actions.classList.add('hidden'); actions.innerHTML = ''; }
       if (spinner) spinner.classList.remove('hidden');
       overlay.classList.remove('hidden');
@@ -6613,11 +6949,25 @@
         return;
       }
 
+      const backendOk = await hasSameOriginBackend();
+      if (!backendOk && streamUrl.startsWith('/api/proxy/media?')) {
+        try {
+          const innerUrl = new URL(streamUrl, window.location.origin).searchParams.get('url') || '';
+          if (innerUrl) {
+            streamUrl = /\.m3u8(\?|#|$)/i.test(innerUrl) ? innerUrl : (CONFIG.proxyUrl ? buildProxyUrl(innerUrl) : innerUrl);
+          }
+        } catch {}
+      }
+
       document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HD sin anuncios...';
 
       destroyHls();
       const effectiveUrl = triedProxy
-        ? (streamUrl.startsWith('/api/') ? streamUrl : `/api/proxy/media?url=${encodeURIComponent(streamUrl)}`)
+        ? (streamUrl.startsWith('/api/')
+            ? streamUrl
+            : (backendOk
+                ? `/api/proxy/media?url=${encodeURIComponent(streamUrl)}`
+                : (CONFIG.proxyUrl ? buildProxyUrl(streamUrl) : streamUrl)))
         : streamUrl;
 
       const isHlsStream = isHlsUrl(streamUrl) || /\/api\/proxy\/media\?url=.*\.m3u8/i.test(streamUrl);
@@ -6641,7 +6991,7 @@
 
       const failOverToNextSource = (errMsg) => {
         clearTimeout(state.overlayTimer);
-        if (!triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/')) {
+        if (!triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/') && !streamUrl.startsWith(CONFIG.proxyUrl || '___')) {
           playInNativeVideo(streamUrl, true);
           return;
         }
@@ -6776,6 +7126,58 @@
       showToast('Subtítulos desactivados');
     }
 
+    const CLIENT_SUB_CATALOG = {
+      spa: { srclang: 'es', name: 'Español', priority: 1 },
+      lat: { srclang: 'es-419', name: 'Español Latino', priority: 2 },
+      ara: { srclang: 'ar', name: 'Árabe', priority: 3 },
+      eng: { srclang: 'en', name: 'Inglés', priority: 4 },
+      cat: { srclang: 'ca', name: 'Catalán', priority: 5 },
+      por: { srclang: 'pt', name: 'Portugués', priority: 6 },
+      pob: { srclang: 'pt-BR', name: 'Portugués (Brasil)', priority: 7 },
+      fre: { srclang: 'fr', name: 'Francés', priority: 8 },
+      fra: { srclang: 'fr', name: 'Francés', priority: 8 },
+      ita: { srclang: 'it', name: 'Italiano', priority: 9 },
+      ger: { srclang: 'de', name: 'Alemán', priority: 10 },
+      deu: { srclang: 'de', name: 'Alemán', priority: 10 },
+      jpn: { srclang: 'ja', name: 'Japonés', priority: 11 }
+    };
+
+    async function clientSearchSubtitles(malId, title, season, ep) {
+      hydrateProviderNet();
+      let resolvedMal = String(malId || '').trim();
+      const cleanTitle = String(title || '').replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '').trim();
+      if (!resolvedMal && cleanTitle) {
+        const gql = await fetchAniListGraphQL('query($s:String){Media(search:$s,type:ANIME){idMal}}', { s: cleanTitle }, 5500);
+        if (gql?.data?.Media?.idMal) resolvedMal = String(gql.data.Media.idMal);
+      }
+      if (!resolvedMal || !NET.arm || !NET.subs) return [];
+      const armData = await tryFetchJson(`${NET.arm}/api/v2/ids?mal=${encodeURIComponent(resolvedMal)}`, { timeoutMs: 5500 }).catch(() => null);
+      const imdb = armData?.imdb || '';
+      if (!imdb) return [];
+      const subRes = await tryFetchJson(`${NET.subs}/subtitles/series/${encodeURIComponent(`${imdb}:${season}:${ep}`)}.json`, { timeoutMs: 7500 }).catch(() => null);
+      const out = [];
+      const counts = new Map();
+      for (const s of subRes?.subtitles || []) {
+        const code = String(s?.lang || '').toLowerCase().trim();
+        const rawUrl = NET.sanitizeHttpUrl(s?.url || '', false);
+        if (!rawUrl || !code) continue;
+        const meta = CLIENT_SUB_CATALOG[code] || { srclang: code.slice(0, 2), name: code.toUpperCase(), priority: 50 };
+        const n = (counts.get(meta.srclang) || 0) + 1;
+        counts.set(meta.srclang, n);
+        if (n > 2) continue;
+        out.push({
+          id: `${code}-${n}-${s?.id || out.length}`,
+          lang: code,
+          srclang: meta.srclang,
+          label: `${meta.name} #${n}`,
+          priority: meta.priority,
+          rawUrl,
+          vttUrl: rawUrl
+        });
+      }
+      return out.sort((a, b) => a.priority - b.priority);
+    }
+
     async function searchOpenSubtitles(silent = false) {
       const malId = state.currentAnime?.malId || '';
       const title = state.currentAnime?.title || state.currentSlug?.replace(/-/g, ' ') || '';
@@ -6786,12 +7188,16 @@
       if (!silent) showToast('Buscando pistas de subtítulos...');
 
       try {
-        const res = await apiRequest(
+        const res = await fetchBackendJson(
           `/api/subtitles?malId=${encodeURIComponent(malId)}&title=${encodeURIComponent(title)}&season=${season}&ep=${ep}`,
-          { timeoutMs: 12000 }
+          12000
         );
         if (loadId !== state.activeLoadId) return;
-        const tracks = Array.isArray(res?.tracks) ? res.tracks : [];
+        let tracks = Array.isArray(res?.tracks) ? res.tracks : [];
+        if (!tracks.length) {
+          tracks = await clientSearchSubtitles(malId, title, season, ep);
+          if (loadId !== state.activeLoadId) return;
+        }
         state.subtitleTracks = tracks;
 
         if (!tracks.length) {
@@ -6817,12 +7223,34 @@
     async function activateRemoteSubtitle(subUrl, label, lang, trackId = '', silent = false) {
       try {
         if (!silent) showToast('Cargando subtítulos...');
-        const endpoint = String(subUrl || '').startsWith('/api/')
-          ? subUrl
-          : `/api/subtitles/vtt?url=${encodeURIComponent(subUrl)}`;
-        const res = await fetchWithTimeout(endpoint, {}, 10000);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const rawText = await res.text();
+        const backendOk = await hasSameOriginBackend();
+        let rawText = '';
+        if (backendOk) {
+          const endpoint = String(subUrl || '').startsWith('/api/')
+            ? subUrl
+            : `/api/subtitles/vtt?url=${encodeURIComponent(subUrl)}`;
+          const res = await fetchWithTimeout(endpoint, {}, 10000);
+          if (res.ok && !(res.headers.get('content-type') || '').includes('text/html')) {
+            rawText = await res.text();
+          }
+        }
+        if (!rawText) {
+          let targetRaw = String(subUrl || '');
+          if (targetRaw.startsWith('/api/subtitles/vtt?')) {
+            targetRaw = new URL(targetRaw, window.location.origin).searchParams.get('url') || '';
+          }
+          if (!targetRaw) throw new Error('Subtítulo inválido');
+          try {
+            const directRes = await fetchWithTimeout(targetRaw, {}, 9000);
+            if (directRes.ok) rawText = await directRes.text();
+          } catch {}
+          if (!rawText || /^<!doctype/i.test(rawText.trim())) {
+            rawText = await fetchProxiedText(targetRaw, 9000, true);
+          }
+        }
+        if (!rawText || /^<!doctype/i.test(rawText.trim())) {
+          throw new Error('Subtítulo vacío');
+        }
         const vtt = srtToVtt(rawText);
         state.activeSubtitleId = trackId || `remote-${Date.now()}`;
         attachVttToVideo(vtt, label, lang, silent);
@@ -6964,6 +7392,9 @@
       const msgEl = document.getElementById('player-paywall-msg');
       const ov = document.getElementById('player-overlay');
       const backdropImg = document.getElementById('paywall-backdrop');
+      document.getElementById('player-controls')?.classList.add('hidden');
+      document.getElementById('player-top-bar')?.classList.add('hidden');
+      closePlayerSettings();
       if (ov) ov.classList.add('hidden');
       if (msgEl && reasonMsg) msgEl.textContent = reasonMsg;
       if (backdropImg && state.currentAnime) {
