@@ -1786,7 +1786,7 @@ export function srtToCleanVtt(rawText: string): string {
   const cleanLine = (line: string) =>
     /opensubtitles\.org|opensubtitles\.com|advertise your product|subtitulado por.*www\.|subdivx\.com/i.test(line)
       ? ''
-      : line;
+      : line.replace(/\{\\[^}]*\}/g, '');
 
   if (/^WEBVTT/i.test(normalized)) {
     return `${normalized.split('\n').map(cleanLine).join('\n')}\n`;
@@ -2275,63 +2275,61 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         const rawUrl = isSafeExternalUrl(s?.url || '');
         if (!rawUrl || !code) continue;
         const meta = SUB_LANG_CATALOG[code] || { srclang: code.slice(0, 2), name: code.toUpperCase(), priority: 50 };
+        const isPriorityLang = meta.srclang === 'ar' || meta.srclang === 'es' || meta.srclang === 'es-419';
+        const cap = isPriorityLang ? 8 : meta.srclang === 'en' ? 3 : 2;
         const n = (countByLang.get(meta.srclang) || 0) + 1;
-        if (n > 2) continue;
+        if (n > cap) continue;
         countByLang.set(meta.srclang, n);
         tracks.push({
           id: `${code}-${n}-${s?.id || tracks.length}`,
           lang: code,
           srclang: meta.srclang,
-          label: n > 1 ? `${meta.name} #${n}` : meta.name,
+          label: n > 1 || isPriorityLang ? `${meta.name} #${n}` : meta.name,
           priority: meta.priority,
           rawUrl,
           vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(rawUrl)}`,
         });
       }
 
-      // Guarantee BOTH Español (es) AND Árabe (ar) tracks whenever ANY subtitle track exists
+      // Guarantee multiple Español (es) AND Árabe (ar) versions so the user can pick the one closest to the scene
       if (tracks.length > 0) {
-        const hasSpanish = tracks.some((t) => t.srclang === 'es' || t.srclang === 'es-419');
-        const hasArabic = tracks.some((t) => t.srclang === 'ar');
+        const nativeSpanish = tracks.filter((t) => (t.srclang === 'es' || t.srclang === 'es-419') && !t.autoTranslated);
+        const nativeArabic = tracks.filter((t) => t.srclang === 'ar' && !t.autoTranslated);
+        const nativeEnglish = tracks.filter((t) => t.srclang === 'en' && !t.autoTranslated);
+        const otherSources = tracks.filter((t) => !t.autoTranslated && (t.srclang === 'fr' || t.srclang === 'it' || t.srclang === 'pt-BR' || t.srclang === 'pt' || t.srclang === 'ja'));
 
-        const pickSourceForTranslation = (excludeSrclang: string) =>
-          tracks.find((t) => t.srclang === 'en') ||
-          tracks.find((t) => t.srclang === (excludeSrclang === 'ar' ? 'es' : 'ar')) ||
-          tracks.find((t) => t.srclang === 'fr') ||
-          tracks.find((t) => t.srclang === 'it') ||
-          tracks.find((t) => t.srclang === 'pt' || t.srclang === 'pt-BR') ||
-          tracks.find((t) => t.srclang === 'de') ||
-          tracks.find((t) => t.srclang !== excludeSrclang) ||
-          tracks[0];
+        const addAutoVersion = (target: 'es' | 'ar', src: (typeof tracks)[number], note: string) => {
+          const exists = tracks.some((t) => t.srclang === target && t.autoTranslated && t.rawUrl === src.rawUrl);
+          if (exists) return;
+          const nextNum = tracks.filter((t) => t.srclang === target).length + 1;
+          const baseName = target === 'ar' ? 'Árabe' : 'Español';
+          tracks.push({
+            id: `auto-${target}-${src.id}`,
+            lang: target === 'ar' ? 'ara' : 'spa',
+            srclang: target,
+            label: `${baseName} #${nextNum} (${note})`,
+            priority: target === 'es' ? 2 : 5,
+            rawUrl: src.rawUrl,
+            vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=${target}`,
+            autoTranslated: true,
+          });
+        };
 
-        if (!hasSpanish) {
-          const src = pickSourceForTranslation('es');
-          if (src) {
-            tracks.push({
-              id: `auto-es-${src.id}`,
-              lang: 'spa',
-              srclang: 'es',
-              label: 'Español (Auto)',
-              priority: 1,
-              rawUrl: src.rawUrl,
-              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=es`,
-              autoTranslated: true,
-            });
-          }
+        if (nativeSpanish.length === 0) {
+          const bestSrc = nativeEnglish[0] || nativeArabic[0] || otherSources[0] || tracks[0];
+          if (bestSrc) addAutoVersion('es', bestSrc, `Sync ${bestSrc.label}`);
+        } else if (nativeSpanish.length < 2 && nativeEnglish[0]) {
+          addAutoVersion('es', nativeEnglish[0], 'Sync EN');
         }
-        if (!hasArabic) {
-          const src = pickSourceForTranslation('ar');
-          if (src) {
-            tracks.push({
-              id: `auto-ar-${src.id}`,
-              lang: 'ara',
-              srclang: 'ar',
-              label: 'Árabe (Auto)',
-              priority: 2,
-              rawUrl: src.rawUrl,
-              vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=ar`,
-              autoTranslated: true,
-            });
+
+        // For Arabic: always provide at least 2-3 timing choices when native Arabic has fewer than 2 uploads
+        // (Spanish/English tracks on OpenSubtitles often match Crunchyroll timing closer than random AR uploads!)
+        if (nativeArabic.length < 2) {
+          if (nativeSpanish[0]) addAutoVersion('ar', nativeSpanish[0], 'Sync ES');
+          if (nativeEnglish[0]) addAutoVersion('ar', nativeEnglish[0], 'Sync EN');
+          if (nativeArabic.length === 0 && !nativeSpanish[0] && !nativeEnglish[0]) {
+            const fallback = otherSources[0] || tracks[0];
+            if (fallback) addAutoVersion('ar', fallback, `Sync ${fallback.label}`);
           }
         }
       }

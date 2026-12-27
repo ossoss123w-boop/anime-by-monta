@@ -1198,10 +1198,30 @@
     }
     .player-sub-cue.is-cover-hardsub {
       background: #000000;
-      padding: 0.42rem 1.35rem;
-      min-width: min(70%, 580px);
+      padding: 0.45rem 1.4rem;
       border-radius: 6px;
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.85);
+    }
+    .player-sub-overlay.is-cover-hardsub {
+      left: 0;
+      right: 0;
+      width: 100%;
+      max-width: 100%;
+      transform: none;
+      bottom: 8px;
+      min-height: 76px;
+      padding: 0.65rem 1.5rem 0.9rem;
+      justify-content: center;
+      background: #000000;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .player-shell.is-controls-visible .player-sub-overlay.is-cover-hardsub:not(.controls-hidden) {
+      bottom: 58px;
+    }
+    .player-shell:not(.is-controls-visible) .player-sub-overlay.is-cover-hardsub,
+    .player-shell.controls-hidden .player-sub-overlay.is-cover-hardsub {
+      bottom: 0;
+      min-height: 88px;
+      padding: 0.7rem 1.5rem 1.15rem;
     }
 
     .player-top-bar {
@@ -3077,6 +3097,10 @@
       subtitleCues: [],
       subtitleSize: 'normal',
       subtitleBgOpacity: 0.82,
+      subtitleCoverMode: (() => {
+        try { return localStorage.getItem('bymonta_sub_cover_v1') || 'auto'; } catch { return 'auto'; }
+      })(),
+      lastLoadedAnimeEpKey: '',
       subtitleLikelyHardsub: false,
       manualSubtitleChoice: false,
       lastRenderedSubKey: '',
@@ -3297,7 +3321,10 @@
         if (t >= c.start && t <= c.end) active.push(c.text);
       }
       const subLang = String(state.pendingSubtitle?.lang || '').toLowerCase();
-      const coverHardsub = isActiveSourceSpanishHardsub() && subLang !== 'es' && subLang !== 'es-419' && subLang !== 'spa';
+      const coverPref = state.subtitleCoverMode || 'auto';
+      const coverHardsub =
+        coverPref === 'always' ||
+        (coverPref === 'auto' && isActiveSourceSpanishHardsub() && subLang !== 'es' && subLang !== 'es-419' && subLang !== 'spa');
       const joined = active.join('\n');
       const renderKey = `${joined}|${state.subtitleSize}|${state.subtitleBgOpacity}|${subLang}|${coverHardsub ? 1 : 0}`;
       if (renderKey === state.lastRenderedSubKey) return;
@@ -3305,9 +3332,11 @@
 
       overlayEl.textContent = '';
       if (!active.length) {
+        overlayEl.classList.remove('is-cover-hardsub');
         overlayEl.classList.add('hidden');
         return;
       }
+      overlayEl.classList.toggle('is-cover-hardsub', coverHardsub);
       overlayEl.style.setProperty('--sub-font-size', getSubtitleFontSizeCss(state.subtitleSize));
       overlayEl.style.setProperty('--sub-bg-alpha', String(state.subtitleBgOpacity ?? 0.82));
       for (const txt of active) {
@@ -6163,7 +6192,10 @@
 
     async function loadEpisode(episodeNumber, skipBroadcast = false, expectedLoadId = null) {
       const loadId = expectedLoadId != null ? expectedLoadId : ++state.activeLoadId;
-      const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber);
+      const animeEpKey = `${state.currentSlug || ''}:${episodeNumber}`;
+      const isChangingAnimeOrEp = state.lastLoadedAnimeEpKey !== animeEpKey;
+      state.lastLoadedAnimeEpKey = animeEpKey;
+      const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber) || isChangingAnimeOrEp;
       state.currentEpisodeNumber = episodeNumber;
       if (!state.isApplyingRemoteSync && !state.pendingRemoteRoom) {
         state.roomSeconds = 0;
@@ -6171,9 +6203,10 @@
       if (isChangingEp && !skipBroadcast && !state.pendingResumeSeconds) {
         state.pendingResumeSeconds = 0;
       }
-      if (isChangingEp) {
+      if (isChangingAnimeOrEp) {
         state.activeSubtitleId = '';
         state.pendingSubtitle = null;
+        state.subtitleTracks = [];
         state.subtitleOffsetSec = 0;
         state.subtitleCues = [];
         state.lastRenderedSubKey = '';
@@ -6873,7 +6906,7 @@
     }
 
     function setSubtitleOffset(offsetSec) {
-      const next = Number(offsetSec) || 0;
+      const next = Math.round((Number(offsetSec) || 0) * 10) / 10;
       state.subtitleOffsetSec = next;
       if (state.pendingSubtitle?.rawVtt) {
         attachVttToVideo(
@@ -6885,6 +6918,10 @@
       }
       renderPlayerSettingsPopover();
       showToast(`Sincronización de subtítulos: ${next >= 0 ? '+' : ''}${next}s`);
+    }
+
+    function nudgeSubtitleOffset(deltaSec) {
+      setSubtitleOffset((Number(state.subtitleOffsetSec) || 0) + (Number(deltaSec) || 0));
     }
 
     function renderPlayerSettingsPopover() {
@@ -7105,16 +7142,49 @@
 
         const syncBox = document.createElement('div');
         syncBox.className = 'pset-sync-row';
-        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Sincronización (-5s a +5s):</span>`;
-        [-5, -2, -0.5, 0, 0.5, 2, 5].forEach(sec => {
+        const curOff = Math.round((Number(state.subtitleOffsetSec) || 0) * 10) / 10;
+        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Sincronización (actual: ${curOff >= 0 ? '+' : ''}${curOff}s):</span>`;
+        [-5, -1, -0.5, 0, 0.5, 1, 5].forEach(step => {
           const chip = document.createElement('button');
           chip.type = 'button';
-          chip.className = `pset-chip ${Number(state.subtitleOffsetSec || 0) === sec ? 'active' : ''}`;
-          chip.textContent = sec === 0 ? '0s' : `${sec > 0 ? '+' : ''}${sec}s`;
+          chip.className = `pset-chip ${step === 0 && curOff === 0 ? 'active' : ''}`;
+          chip.textContent = step === 0 ? '0s' : `${step > 0 ? '+' : ''}${step}s`;
+          chip.onclick = () => step === 0 ? setSubtitleOffset(0) : nudgeSubtitleOffset(step);
+          syncBox.appendChild(chip);
+        });
+        [-30, -10, 10, 30].forEach(sec => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = `pset-chip ${curOff === sec ? 'active' : ''}`;
+          chip.textContent = `=${sec > 0 ? '+' : ''}${sec}s`;
           chip.onclick = () => setSubtitleOffset(sec);
           syncBox.appendChild(chip);
         });
         pop.appendChild(syncBox);
+
+        const coverBox = document.createElement('div');
+        coverBox.className = 'pset-sync-row';
+        coverBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Franja negra (tapa subs del vídeo):</span>`;
+        [
+          { id: 'auto', label: 'Auto' },
+          { id: 'always', label: 'Siempre' },
+          { id: 'off', label: 'No' }
+        ].forEach(opt => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = `pset-chip ${(state.subtitleCoverMode || 'auto') === opt.id ? 'active' : ''}`;
+          chip.textContent = opt.label;
+          chip.onclick = () => {
+            state.subtitleCoverMode = opt.id;
+            try { localStorage.setItem('bymonta_sub_cover_v1', opt.id); } catch {}
+            state.lastRenderedSubKey = '';
+            const videoEl = document.getElementById('native-video');
+            if (videoEl) syncHtmlSubtitleCue(videoEl.currentTime || 0);
+            renderPlayerSettingsPopover();
+          };
+          coverBox.appendChild(chip);
+        });
+        pop.appendChild(coverBox);
 
         const sizeBox = document.createElement('div');
         sizeBox.className = 'pset-sync-row';
@@ -7871,6 +7941,13 @@
       state.activeSubtitleId = '';
       state.subtitleCues = [];
       state.lastRenderedSubKey = '';
+      const overlayEl = document.getElementById('player-sub-overlay');
+      if (overlayEl) {
+        overlayEl.classList.remove('is-cover-hardsub');
+        overlayEl.classList.add('hidden');
+        overlayEl.textContent = '';
+      }
+      state.lastRenderedSubKey = '';
       syncHtmlSubtitleCue(0);
       updateEpisodeSummaryBar();
       updatePlayerProgressUI();
@@ -7994,6 +8071,7 @@
     }
 
     async function activateRemoteSubtitle(subUrl, label, lang, trackId = '', silent = false) {
+      const loadId = state.activeLoadId;
       try {
         if (!silent) showToast('Cargando subtítulos...');
         const backendOk = await hasSameOriginBackend();
@@ -8003,10 +8081,12 @@
             ? subUrl
             : `/api/subtitles/vtt?url=${encodeURIComponent(subUrl)}`;
           const res = await fetchWithTimeout(endpoint, {}, 18000);
+          if (loadId !== state.activeLoadId) return;
           if (res.ok && !(res.headers.get('content-type') || '').includes('text/html')) {
             rawText = await res.text();
           }
         }
+        if (loadId !== state.activeLoadId) return;
         if (!rawText) {
           let targetRaw = String(subUrl || '');
           if (targetRaw.startsWith('/api/subtitles/vtt?')) {
@@ -8021,6 +8101,7 @@
             rawText = await fetchProxiedText(targetRaw, 9000, true);
           }
         }
+        if (loadId !== state.activeLoadId) return;
         if (!rawText || /^<!doctype/i.test(rawText.trim())) {
           throw new Error('Subtítulo vacío');
         }
@@ -8028,7 +8109,7 @@
         state.activeSubtitleId = trackId || `remote-${Date.now()}`;
         attachVttToVideo(vtt, label, lang, silent);
       } catch {
-        if (!silent) showToast('No se pudo cargar el subtítulo remoto');
+        if (loadId === state.activeLoadId && !silent) showToast('No se pudo cargar el subtítulo remoto');
       }
     }
 
