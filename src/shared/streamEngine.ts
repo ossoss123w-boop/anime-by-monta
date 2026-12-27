@@ -1806,6 +1806,118 @@ export function srtToCleanVtt(rawText: string): string {
   return `${out.join('\n')}\n`;
 }
 
+export function parseSubtitleCueStarts(rawText: string): number[] {
+  const out: number[] = [];
+  const re = /(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{3})\s*-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(rawText || ''))) !== null) {
+    const h = m[1] ? parseInt(m[1], 10) : 0;
+    const min = parseInt(m[2], 10);
+    const sec = parseInt(m[3], 10);
+    const ms = parseInt(m[4], 10);
+    const total = h * 3600 + min * 60 + sec + ms / 1000;
+    if (Number.isFinite(total)) out.push(total);
+  }
+  return out;
+}
+
+export function computeSubtitleSyncMatch(
+  targetStarts: number[],
+  refStarts: number[]
+): { offsetSec: number; score: number; coverageRatio: number } {
+  if (targetStarts.length < 12 || refStarts.length < 12) {
+    return { offsetSec: 0, score: 0, coverageRatio: 0 };
+  }
+  const coverageRatio =
+    Math.min(targetStarts.length, refStarts.length) /
+    Math.max(1, Math.max(targetStarts.length, refStarts.length));
+
+  // Stage 1: Coarse 1-second integer histogram cross-correlation across [-120s, +120s]
+  const refBins = new Set<number>();
+  for (let i = 0; i < refStarts.length; i++) refBins.add(Math.round(refStarts[i]));
+
+  let bestCoarseOffset = 0;
+  let bestCoarseHits = -1;
+  for (let off = -120; off <= 120; off++) {
+    let hits = 0;
+    for (let i = 0; i < targetStarts.length; i++) {
+      const b = Math.round(targetStarts[i] + off);
+      if (refBins.has(b) || refBins.has(b - 1) || refBins.has(b + 1)) hits++;
+    }
+    // Slight preference for smaller offset on exact ties
+    if (hits > bestCoarseHits || (hits === bestCoarseHits && Math.abs(off) < Math.abs(bestCoarseOffset))) {
+      bestCoarseHits = hits;
+      bestCoarseOffset = off;
+    }
+  }
+
+  // Stage 2: Fine 0.1-second refinement around coarse winner using sorted two-pointer match (<= 0.55s tolerance)
+  const sortedRef = [...refStarts].sort((a, b) => a - b);
+  const sortedTarget = [...targetStarts].sort((a, b) => a - b);
+  let bestFineOffset = bestCoarseOffset;
+  let bestFineScore = 0;
+  let bestFineAvgErr = Infinity;
+
+  for (let step = -15; step <= 15; step++) {
+    const off = Math.round((bestCoarseOffset + step * 0.1) * 10) / 10;
+    let j = 0;
+    let matched = 0;
+    let totalErr = 0;
+    for (let i = 0; i < sortedTarget.length; i++) {
+      const shifted = sortedTarget[i] + off;
+      while (j < sortedRef.length && sortedRef[j] < shifted - 0.55) j++;
+      if (j < sortedRef.length) {
+        const err = Math.abs(sortedRef[j] - shifted);
+        if (err <= 0.55) {
+          matched++;
+          totalErr += err;
+        }
+      }
+    }
+    const sc = matched / sortedTarget.length;
+    const avgErr = matched > 0 ? totalErr / matched : Infinity;
+    if (
+      sc > bestFineScore ||
+      (sc === bestFineScore && avgErr < bestFineAvgErr - 1e-6) ||
+      (sc === bestFineScore && Math.abs(avgErr - bestFineAvgErr) <= 1e-6 && Math.abs(off) < Math.abs(bestFineOffset))
+    ) {
+      bestFineScore = sc;
+      bestFineAvgErr = avgErr;
+      bestFineOffset = off;
+    }
+  }
+
+  return {
+    offsetSec: Math.round(bestFineOffset * 10) / 10,
+    score: Math.round(bestFineScore * 1000) / 1000,
+    coverageRatio: Math.round(coverageRatio * 1000) / 1000,
+  };
+}
+
+export function shiftVttContent(vttText: string, offsetSec: number): string {
+  const deltaMs = Math.round((Number(offsetSec) || 0) * 1000);
+  if (!deltaMs || !vttText) return vttText || 'WEBVTT\n\n';
+  const parseTs = (ts: string) => {
+    const parts = ts.replace(',', '.').split(':');
+    if (parts.length === 3) {
+      return (parseInt(parts[0], 10) * 3600 + parseInt(parts[1], 10) * 60 + parseFloat(parts[2])) * 1000;
+    }
+    return (parseInt(parts[0], 10) * 60 + parseFloat(parts[1])) * 1000;
+  };
+  const fmtTs = (ms: number) => {
+    const safe = Math.max(0, Math.round(ms));
+    const h = Math.floor(safe / 3600000);
+    const m = Math.floor((safe % 3600000) / 60000);
+    const s = Math.floor((safe % 60000) / 1000);
+    const rem = safe % 1000;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(rem).padStart(3, '0')}`;
+  };
+  return String(vttText).replace(
+    /((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})/g,
+    (_full, a: string, b: string) => `${fmtTs(parseTs(a) + deltaMs)} --> ${fmtTs(parseTs(b) + deltaMs)}`
+  );
+}
+
 export function rewriteHlsPlaylist(
   playlistText: string,
   baseUrl: string,
@@ -2267,6 +2379,10 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         rawUrl: string;
         vttUrl: string;
         autoTranslated?: boolean;
+        syncScore?: number;
+        autoOffsetSec?: number;
+        coverageRatio?: number;
+        recommended?: boolean;
       }> = [];
       const countByLang = new Map<string, number>();
 
@@ -2291,7 +2407,56 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         });
       }
 
-      // Guarantee multiple Español (es) AND Árabe (ar) versions so the user can pick the one closest to the scene
+      // Automatic Reference Cross-Correlation Engine:
+      // Compares native Arabic tracks against the WebDL/Crunchyroll reference track (ES -> EN -> JA)
+      // to detect & auto-correct constant timing offsets OR automatically reject broken/wrong-episode uploads!
+      const refTrack =
+        tracks.find((t) => (t.srclang === 'es' || t.srclang === 'es-419') && !t.autoTranslated) ||
+        tracks.find((t) => t.srclang === 'en' && !t.autoTranslated) ||
+        tracks.find((t) => t.srclang === 'ja' && !t.autoTranslated) ||
+        null;
+
+      const nativeArabicTracks = tracks.filter((t) => t.srclang === 'ar' && !t.autoTranslated);
+      let refStarts: number[] = [];
+      if (refTrack && nativeArabicTracks.length > 0) {
+        const toProbe = [refTrack, ...nativeArabicTracks.slice(0, 3)];
+        const fetched = await Promise.all(
+          toProbe.map(async (tr) => {
+            try {
+              const tCacheKey = `rawsub:${tr.rawUrl}`;
+              let raw = getCached<string>(tCacheKey);
+              if (!raw) {
+                raw = await fetchTextUpstream(tr.rawUrl, {}, 4500);
+                setCached(tCacheKey, raw, 30 * 60 * 1000);
+              }
+              return { id: tr.id, starts: parseSubtitleCueStarts(raw) };
+            } catch {
+              return { id: tr.id, starts: [] as number[] };
+            }
+          })
+        );
+        const refHit = fetched.find((f) => f.id === refTrack.id);
+        refStarts = refHit?.starts || [];
+        if (refStarts.length >= 12) {
+          for (const tr of nativeArabicTracks.slice(0, 3)) {
+            const hit = fetched.find((f) => f.id === tr.id);
+            if (!hit || hit.starts.length < 12) continue;
+            const match = computeSubtitleSyncMatch(hit.starts, refStarts);
+            tr.syncScore = match.score;
+            tr.autoOffsetSec = match.offsetSec;
+            tr.coverageRatio = match.coverageRatio;
+            // Apply automatic server-side timing shift when the release is reliably matched but offset
+            if (match.score >= 0.72 && match.coverageRatio >= 0.72 && Math.abs(match.offsetSec) >= 0.4 && Math.abs(match.offsetSec) <= 30) {
+              tr.vttUrl = `/api/subtitles/vtt?url=${encodeURIComponent(tr.rawUrl)}&off=${match.offsetSec}`;
+            }
+          }
+        }
+      }
+
+      // Guarantee multiple Español (es) AND Árabe (ar) versions + pick the single BEST auto-synced winner
+      let recommendedArId = '';
+      let recommendedEsId = '';
+
       if (tracks.length > 0) {
         const nativeSpanish = tracks.filter((t) => (t.srclang === 'es' || t.srclang === 'es-419') && !t.autoTranslated);
         const nativeArabic = tracks.filter((t) => t.srclang === 'ar' && !t.autoTranslated);
@@ -2299,11 +2464,11 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         const otherSources = tracks.filter((t) => !t.autoTranslated && (t.srclang === 'fr' || t.srclang === 'it' || t.srclang === 'pt-BR' || t.srclang === 'pt' || t.srclang === 'ja'));
 
         const addAutoVersion = (target: 'es' | 'ar', src: (typeof tracks)[number], note: string) => {
-          const exists = tracks.some((t) => t.srclang === target && t.autoTranslated && t.rawUrl === src.rawUrl);
-          if (exists) return;
+          const exists = tracks.find((t) => t.srclang === target && t.autoTranslated && t.rawUrl === src.rawUrl);
+          if (exists) return exists;
           const nextNum = tracks.filter((t) => t.srclang === target).length + 1;
           const baseName = target === 'ar' ? 'Árabe' : 'Español';
-          tracks.push({
+          const created = {
             id: `auto-${target}-${src.id}`,
             lang: target === 'ar' ? 'ara' : 'spa',
             srclang: target,
@@ -2312,35 +2477,63 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
             rawUrl: src.rawUrl,
             vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=${target}`,
             autoTranslated: true,
-          });
+            syncScore: 1,
+            autoOffsetSec: 0,
+            coverageRatio: 1,
+            recommended: false,
+          };
+          tracks.push(created);
+          return created;
         };
 
         if (nativeSpanish.length === 0) {
           const bestSrc = nativeEnglish[0] || nativeArabic[0] || otherSources[0] || tracks[0];
-          if (bestSrc) addAutoVersion('es', bestSrc, `Sync ${bestSrc.label}`);
-        } else if (nativeSpanish.length < 2 && nativeEnglish[0]) {
-          addAutoVersion('es', nativeEnglish[0], 'Sync EN');
+          if (bestSrc) {
+            const c = addAutoVersion('es', bestSrc, `Sync ${bestSrc.label}`);
+            c.recommended = true;
+            recommendedEsId = c.id;
+          }
+        } else {
+          nativeSpanish[0].recommended = true;
+          recommendedEsId = nativeSpanish[0].id;
+          if (nativeSpanish.length < 2 && nativeEnglish[0]) {
+            addAutoVersion('es', nativeEnglish[0], 'Sync EN');
+          }
         }
 
-        // For Arabic: always provide at least 2-3 timing choices when native Arabic has fewer than 2 uploads
-        // (Spanish/English tracks on OpenSubtitles often match Crunchyroll timing closer than random AR uploads!)
-        if (nativeArabic.length < 2) {
-          if (nativeSpanish[0]) addAutoVersion('ar', nativeSpanish[0], 'Sync ES');
-          if (nativeEnglish[0]) addAutoVersion('ar', nativeEnglish[0], 'Sync EN');
-          if (nativeArabic.length === 0 && !nativeSpanish[0] && !nativeEnglish[0]) {
-            const fallback = otherSources[0] || tracks[0];
-            if (fallback) addAutoVersion('ar', fallback, `Sync ${fallback.label}`);
+        // Rank native Arabic tracks by sync accuracy + coverage; auto-reject shifted/truncated ones in favor of Sync ES/EN!
+        const goldNativeAr = nativeArabic
+          .filter((t) => (t.syncScore ?? 0) >= 0.72 && (t.coverageRatio ?? 0) >= 0.72 && Math.abs(t.autoOffsetSec ?? 0) <= 30)
+          .sort((a, b) => (b.syncScore ?? 0) - (a.syncScore ?? 0) || Math.abs(a.autoOffsetSec ?? 0) - Math.abs(b.autoOffsetSec ?? 0));
+
+        if (goldNativeAr.length > 0) {
+          goldNativeAr[0].recommended = true;
+          goldNativeAr[0].label = `${goldNativeAr[0].label} ✓ Sync`;
+          recommendedArId = goldNativeAr[0].id;
+          // Also keep ES-synced fallback available if desired
+          if (nativeArabic.length < 2 && nativeSpanish[0]) addAutoVersion('ar', nativeSpanish[0], 'Sync ES');
+        } else {
+          // No native Arabic track passed strict sync validation -> auto-promote exact 1:1 Sync ES (or Sync EN) Arabic track!
+          const syncEsAr = nativeSpanish[0] ? addAutoVersion('ar', nativeSpanish[0], 'Sync ES ✓') : null;
+          const syncEnAr = nativeEnglish[0] ? addAutoVersion('ar', nativeEnglish[0], 'Sync EN ✓') : null;
+          const fallbackAr = !syncEsAr && !syncEnAr ? addAutoVersion('ar', otherSources[0] || tracks[0], 'Sync Auto ✓') : null;
+          const winner = syncEsAr || syncEnAr || fallbackAr;
+          if (winner) {
+            winner.recommended = true;
+            recommendedArId = winner.id;
           }
         }
       }
 
       const priorityOverride = (t: (typeof tracks)[number]) => {
-        if (t.srclang === 'es') return t.autoTranslated ? 2 : 1;
-        if (t.srclang === 'es-419') return 3;
-        if (t.srclang === 'ar') return t.autoTranslated ? 5 : 4;
+        if (t.id === recommendedEsId) return 0;
+        if (t.id === recommendedArId) return 1;
+        if (t.srclang === 'es') return t.autoTranslated ? 3 : 2;
+        if (t.srclang === 'es-419') return 4;
+        if (t.srclang === 'ar') return t.autoTranslated ? 6 : 5;
         return t.priority + 10;
       };
-      tracks.sort((a, b) => priorityOverride(a) - priorityOverride(b) || a.label.localeCompare(b.label));
+      tracks.sort((a, b) => priorityOverride(a) - priorityOverride(b) || (b.syncScore ?? 0) - (a.syncScore ?? 0) || a.label.localeCompare(b.label));
 
       const payload = {
         success: true,
@@ -2349,6 +2542,8 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         season,
         format: detectedFormat || 'UNKNOWN',
         likelyHardsub: tracks.length === 0,
+        recommendedArId,
+        recommendedEsId,
         tracks,
       };
       setCached(cacheKey, payload, 20 * 60 * 1000);
@@ -2362,8 +2557,10 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
     const rawUrl = isSafeExternalUrl(url.searchParams.get('url') || '');
     const tlRaw = (url.searchParams.get('tl') || '').trim().toLowerCase();
     const targetLang = tlRaw === 'ar' || tlRaw === 'es' ? tlRaw : '';
+    const rawOff = parseFloat(url.searchParams.get('off') || '0');
+    const offsetSec = Number.isFinite(rawOff) ? Math.max(-120, Math.min(120, Math.round(rawOff * 10) / 10)) : 0;
     if (!rawUrl) return new Response('WEBVTT\n\n', { status: 400 });
-    const cacheKey = `vtt-v2:${rawUrl}:${targetLang || 'orig'}`;
+    const cacheKey = `vtt-v3:${rawUrl}:${targetLang || 'orig'}:${offsetSec}`;
     const cached = getCached<string>(cacheKey);
     if (cached) {
       return new Response(cached, {
@@ -2378,6 +2575,9 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
     try {
       const text = await fetchTextUpstream(rawUrl, {}, 9000);
       let vtt = srtToCleanVtt(text);
+      if (Math.abs(offsetSec) >= 0.1) {
+        vtt = shiftVttContent(vtt, offsetSec);
+      }
 
       if (targetLang) {
         const blocks = vtt.replace(/^WEBVTT[^\n]*\n+/, '').split(/\n{2,}/);

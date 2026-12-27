@@ -3092,6 +3092,8 @@
       selectedQuality: 'auto',
       playbackRate: 1,
       subtitleTracks: [],
+      recommendedArId: '',
+      recommendedEsId: '',
       activeSubtitleId: '',
       subtitleOffsetSec: 0,
       subtitleCues: [],
@@ -5277,7 +5279,9 @@
           if (hasNativeArVideo && state.selectedAudio !== 'ar') {
             switchAudioTrack('ar');
           } else {
-            const arTrack = (state.subtitleTracks || []).find(t => t.srclang === 'ar');
+            const arTrack = (state.subtitleTracks || []).find(t => t.id === state.recommendedArId)
+              || (state.subtitleTracks || []).find(t => t.srclang === 'ar' && t.recommended)
+              || (state.subtitleTracks || []).find(t => t.srclang === 'ar');
             if (arTrack) {
               activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, arTrack.label, 'ar', arTrack.id, true);
             } else {
@@ -6207,6 +6211,8 @@
         state.activeSubtitleId = '';
         state.pendingSubtitle = null;
         state.subtitleTracks = [];
+        state.recommendedArId = '';
+        state.recommendedEsId = '';
         state.subtitleOffsetSec = 0;
         state.subtitleCues = [];
         state.lastRenderedSubKey = '';
@@ -7118,7 +7124,9 @@
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-            btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(tr.label)}</span><span class="pset-val">${escapeHtml((tr.srclang || tr.lang || 'es').toUpperCase())}</span>`;
+            const langTag = escapeHtml((tr.srclang || tr.lang || 'es').toUpperCase());
+            const badgeText = tr.recommended ? `${langTag} · AUTO` : langTag;
+            btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(tr.label)}</span><span class="pset-val">${badgeText}</span>`;
             btn.onclick = () => {
               state.manualSubtitleChoice = true;
               activateRemoteSubtitle(tr.vttUrl || tr.rawUrl, tr.label, tr.srclang || 'es', tr.id);
@@ -8039,6 +8047,8 @@
           if (loadId !== state.activeLoadId) return;
         }
         state.subtitleTracks = tracks;
+        state.recommendedArId = res?.recommendedArId || '';
+        state.recommendedEsId = res?.recommendedEsId || '';
         state.subtitleLikelyHardsub = tracks.length === 0;
 
         if (!tracks.length) {
@@ -8049,11 +8059,14 @@
 
         // Regla limpia anti-subtítulos dobles:
         // - En modo ES con vídeo que ya trae subs en español incrustados (hardsub), NO poner otro subtítulo encima automáticamente.
-        // - En modo AR con audio japonés, activar Árabe (nativo o traducido automático) con barra oscura opaca que tapa los subs del vídeo.
+        // - En modo AR con audio japonés, activar automáticamente la pista Árabe mejor sincronizada (o Sync ES/EN verificada) con barra oscura opaca.
         const isJapaneseAudio = state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto';
         if (isJapaneseAudio && !state.manualSubtitleChoice) {
           if (state.langMode === 'AR') {
-            const arTrack = tracks.find(t => t.srclang === 'ar') || null;
+            const arTrack = tracks.find(t => t.id === state.recommendedArId)
+              || tracks.find(t => t.srclang === 'ar' && t.recommended)
+              || tracks.find(t => t.srclang === 'ar')
+              || null;
             if (arTrack && state.activeSubtitleId !== arTrack.id) {
               await activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, arTrack.label, 'ar', arTrack.id, true);
             } else if (!arTrack) {

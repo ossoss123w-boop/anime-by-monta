@@ -539,6 +539,9 @@ import {
   isHevcOrUnsupportedCodecHint,
   isBlockedEmbedHost,
   detectCodecFromBinaryBytes,
+  parseSubtitleCueStarts,
+  computeSubtitleSyncMatch,
+  shiftVttContent,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -623,3 +626,70 @@ test('detectCodecFromBinaryBytes accurately distinguishes H.264, AV1, and HEVC I
   assert.equal(detectCodecFromBinaryBytes(toBytes('0000ftypisom0000hev1mp4a')), 'hevc');
   assert.equal(detectCodecFromBinaryBytes(toBytes('short')), 'unknown');
 });
+
+test('parseSubtitleCueStarts parses both SRT and VTT cue start times accurately', () => {
+  const mixed = `WEBVTT
+
+00:00:01.250 --> 00:00:03.000
+Hola
+
+00:01:05,500 --> 00:01:07,000
+Adiós
+
+02:10.000 --> 02:12.000
+Fin`;
+  assert.deepEqual(parseSubtitleCueStarts(mixed), [1.25, 65.5, 130]);
+});
+
+test('computeSubtitleSyncMatch detects exact 0s, shifted +6.3s / -12.5s, and rejects truncated out-of-sync tracks', () => {
+  // Pseudo-random non-periodic cue timeline simulating a real anime episode
+  const ref = [
+    4.2, 8.7, 13.1, 21.5, 29.8, 35.4, 48.2, 57.9,
+    72.3, 81.6, 95.0, 108.4, 121.7, 138.9, 152.3, 171.6,
+    189.2, 205.5, 224.8, 241.1,
+  ];
+
+  // 1) Exact match (0s)
+  const exact = computeSubtitleSyncMatch([...ref], ref);
+  assert.equal(exact.offsetSec, 0);
+  assert.equal(exact.score, 1);
+  assert.equal(exact.coverageRatio, 1);
+
+  // 2) Early by 6.3s -> engine must recommend +6.3s shift
+  const early = ref.map((t) => Math.max(0.1, t - 6.3));
+  const earlyMatch = computeSubtitleSyncMatch(early, ref);
+  assert.ok(Math.abs(earlyMatch.offsetSec - 6.3) <= 0.2, `expected ~+6.3, got ${earlyMatch.offsetSec}`);
+  assert.ok(earlyMatch.score >= 0.95);
+  assert.equal(earlyMatch.coverageRatio, 1);
+
+  // 3) Late by 12.5s -> engine must recommend -12.5s shift
+  const late = ref.map((t) => t + 12.5);
+  const lateMatch = computeSubtitleSyncMatch(late, ref);
+  assert.ok(Math.abs(lateMatch.offsetSec + 12.5) <= 0.2, `expected ~-12.5, got ${lateMatch.offsetSec}`);
+  assert.ok(lateMatch.score >= 0.95);
+
+  // 4) Truncated / wrong-cut upload (only 12 of 20 cues, wrong spacing)
+  const truncated = [2.0, 11.4, 19.8, 37.1, 44.0, 61.2, 79.9, 98.3, 117.6, 140.5, 162.8, 191.0];
+  const truncMatch = computeSubtitleSyncMatch(truncated, ref);
+  assert.ok(truncMatch.coverageRatio < 0.72, `expected low coverage, got ${truncMatch.coverageRatio}`);
+  assert.ok(truncMatch.score < 0.72, `expected low score, got ${truncMatch.score}`);
+});
+
+test('shiftVttContent shifts timestamps forward/backward and clamps negatives to 00:00:00.000', () => {
+  const vtt = `WEBVTT
+
+00:00:02.000 --> 00:00:05.500
+Line one
+
+00:01:00.250 --> 00:01:04.750
+Line two`;
+
+  const shiftedFwd = shiftVttContent(vtt, 6.3);
+  assert.ok(shiftedFwd.includes('00:00:08.300 --> 00:00:11.800'));
+  assert.ok(shiftedFwd.includes('00:01:06.550 --> 00:01:11.050'));
+
+  const shiftedBack = shiftVttContent(vtt, -5);
+  assert.ok(shiftedBack.includes('00:00:00.000 --> 00:00:00.500'));
+  assert.ok(shiftedBack.includes('00:00:55.250 --> 00:00:59.750'));
+});
+
