@@ -5285,38 +5285,17 @@
         state.manualSubtitleChoice = false;
         const activeSrc = getActiveSourceObj();
         const isCleanRaw = Boolean(activeSrc?.cleanRaw);
-        const video = document.getElementById('native-video');
-        const resumeAt = (video && !video.classList.contains('hidden') && video.currentTime > 1)
-          ? Math.floor(video.currentTime)
-          : 0;
 
         if (next === 'AR') {
           if (state.selectedAudio === 'ar' && !isCleanRaw) {
             disableSubtitles(true);
-          } else if (isCleanRaw) {
-            const arTrack = (state.subtitleTracks || []).find(t => t.id === state.recommendedArId)
-              || (state.subtitleTracks || []).find(t => t.srclang === 'ar' && t.recommended)
-              || (state.subtitleTracks || []).find(t => t.srclang === 'ar');
-            if (arTrack) {
-              activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, cleanSubtitleLabel(arTrack.label), 'ar', arTrack.id, true);
-            } else {
-              searchOpenSubtitles(true);
-            }
-          } else if (switchToCachedCleanRawSources(resumeAt, 'ar')) {
-            const arTrack = (state.subtitleTracks || []).find(t => t.id === state.recommendedArId)
-              || (state.subtitleTracks || []).find(t => t.srclang === 'ar' && t.recommended)
-              || (state.subtitleTracks || []).find(t => t.srclang === 'ar');
-            if (arTrack) {
-              activateRemoteSubtitle(arTrack.vttUrl || arTrack.rawUrl, cleanSubtitleLabel(arTrack.label), 'ar', arTrack.id, true);
-            } else {
-              searchOpenSubtitles(true);
-            }
+            showToast('Ya estás en un servidor árabe con subtítulos en el vídeo.');
           } else {
-            // Solicitar servidor árabe real (hardsub AR o 1080p limpio con VTT árabe nativo)
+            // Siempre cambiar el servidor de vídeo a uno árabe real con subtítulos pegados al vídeo
             switchAudioTrack('ar');
           }
         } else {
-          // Modo ES: si veníamos de AR hardsub, volver a JP/ES; si ya estamos en 1080p limpio, activar VTT ES al instante.
+          // Modo ES: si veníamos de AR (hardsub o limpio), volver a español / JP limpio
           if (state.selectedAudio === 'ar' && !isCleanRaw) {
             switchAudioTrack('jp-sub');
           } else if (isCleanRaw) {
@@ -5968,24 +5947,13 @@
 
       if (lang === 'ar' || lang === 'ara') {
         setHeaderLangButtons('AR');
-        if (isCleanRaw) {
-          state.selectedAudio = 'ar';
-          updateEpisodeSummaryBar();
-          await activateRemoteSubtitle(tr.vttUrl || tr.rawUrl, label, 'ar', tr.id);
-          return;
-        }
+        disableSubtitles(true);
         if (state.selectedAudio === 'ar' && !isCleanRaw) {
-          disableSubtitles(true);
-          showToast('Ya estás viendo un servidor árabe con subtítulos incrustados.');
+          showToast('Ya estás viendo un servidor árabe con subtítulos en el vídeo.');
           return;
         }
-        // Cambiar el servidor de vídeo a uno limpio 1080p o árabe real (sin subs españoles debajo)
-        if (switchToCachedCleanRawSources(resumeAt, 'ar')) {
-          showToast('Cambiando a servidor 1080p limpio con subtítulos en árabe...');
-          await activateRemoteSubtitle(tr.vttUrl || tr.rawUrl, label, 'ar', tr.id);
-          return;
-        }
-        await switchAudioTrack('ar', tr.id);
+        // Siempre cambiar el servidor de vídeo a un servidor árabe con texto incrustado en el vídeo (sin subtítulos externos)
+        await switchAudioTrack('ar');
         return;
       }
 
@@ -6489,8 +6457,9 @@
 
         const activeSrcLoaded = sources[state.activeSourceIdx] || null;
         const isCleanRawLoaded = Boolean(activeSrcLoaded?.cleanRaw);
-        if (state.selectedAudio === 'ar' && !isCleanRawLoaded && !state.manualSubtitleChoice) {
-          // Stream árabe con subtítulos ya incrustados: no duplicar subtítulos encima
+        if (state.selectedAudio === 'ar' && !isCleanRawLoaded) {
+          // Stream árabe real con subtítulos incrustados en el vídeo: nunca superponer subtítulos externos ni franja negra
+          state.manualSubtitleChoice = false;
           disableSubtitles(true);
         } else if (state.selectedAudio !== 'jp-sub' && state.selectedAudio !== 'auto' && !isCleanRawLoaded && !state.manualSubtitleChoice) {
           disableSubtitles(true);
@@ -7012,6 +6981,7 @@
       }
       if (audioId === 'ar') {
         setHeaderLangButtons('AR');
+        disableSubtitles(true);
       } else if (audioId === 'jp-sub') {
         setHeaderLangButtons('ES');
       }
@@ -7019,7 +6989,7 @@
       state.pendingPreferredSubId = preferredSubId || '';
       state.manualSubtitleChoice = false;
       closePlayerSettings();
-      showToast(`Cambiando servidor a ${audioId === 'ar' ? 'Árabe (1080p)' : getAudioLabel(audioId)}...`);
+      showToast(`Cambiando a servidor ${audioId === 'ar' ? 'Árabe (subs en el vídeo)' : getAudioLabel(audioId)}...`);
       await loadEpisode(state.currentEpisodeNumber || 1, false, state.activeLoadId);
     }
 
@@ -7270,12 +7240,27 @@
 
         if (state.subtitleTracks.length) {
           const activeSrcForSubs = getActiveSourceObj();
+          const onHardsubAr = state.selectedAudio === 'ar' && !activeSrcForSubs?.cleanRaw;
+          let arSwitchShown = false;
           state.subtitleTracks.forEach(tr => {
+            const langCode = String(tr.srclang || tr.lang || 'es').toUpperCase();
+            const isArItem = langCode === 'AR' || langCode === 'ARA';
+            if (isArItem) {
+              // Mostrar una sola opción clara que cambie el servidor a árabe con subtítulos en el vídeo
+              if (arSwitchShown) return;
+              arSwitchShown = true;
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = `pset-item ${onHardsubAr ? 'is-selected' : ''}`;
+              btn.innerHTML = `<span>${onHardsubAr ? '✓ Árabe (En el vídeo)' : 'Árabe (Servidor AR)'}</span><span class="pset-val">AR · VÍDEO</span>`;
+              btn.onclick = () => handleSubtitleTrackChoice(tr);
+              pop.appendChild(btn);
+              return;
+            }
             const active = state.activeSubtitleId === tr.id;
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-            const langCode = String(tr.srclang || tr.lang || 'es').toUpperCase();
             const langTag = escapeHtml(langCode);
             const cleanLbl = cleanSubtitleLabel(tr.label);
             const qualityHint = activeSrcForSubs?.cleanRaw && String(activeSrcForSubs?.quality || '').includes('1080')
@@ -7283,11 +7268,15 @@
               : (tr.recommended ? 'AUTO' : '');
             const badgeText = qualityHint ? `${langTag} · ${qualityHint}` : langTag;
             btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(cleanLbl)}</span><span class="pset-val">${badgeText}</span>`;
-            btn.onclick = () => {
-              handleSubtitleTrackChoice(tr);
-            };
+            btn.onclick = () => handleSubtitleTrackChoice(tr);
             pop.appendChild(btn);
           });
+          if (onHardsubAr) {
+            const arNote = document.createElement('div');
+            arNote.className = 'pset-sync-row';
+            arNote.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);line-height:1.35;">Servidor árabe activo: los subtítulos están incrustados en el vídeo.</span>`;
+            pop.appendChild(arNote);
+          }
         } else {
           const fetchBtn = document.createElement('button');
           fetchBtn.type = 'button';
@@ -8242,11 +8231,11 @@
         const preferredSubId = state.pendingPreferredSubId || '';
         state.pendingPreferredSubId = '';
 
-        if (!state.manualSubtitleChoice) {
-          if (state.selectedAudio === 'ar' && !isCleanRaw) {
-            // Stream árabe con texto incrustado en el vídeo: mantener overlay desactivado
-            disableSubtitles(true);
-          } else if (preferredSubId) {
+        if (state.selectedAudio === 'ar' && !isCleanRaw) {
+          // Stream árabe real con texto incrustado en el vídeo: nunca poner overlay externo encima
+          disableSubtitles(true);
+        } else if (!state.manualSubtitleChoice) {
+          if (preferredSubId) {
             const prefTrack = tracks.find(t => t.id === preferredSubId);
             if (prefTrack && state.activeSubtitleId !== prefTrack.id) {
               await activateRemoteSubtitle(prefTrack.vttUrl || prefTrack.rawUrl, cleanSubtitleLabel(prefTrack.label), prefTrack.srclang || 'ar', prefTrack.id, true);

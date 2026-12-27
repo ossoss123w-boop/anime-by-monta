@@ -13,6 +13,8 @@ var UPSTREAM = {
   ar1: "https://ww3.okanime.xyz",
   ar2: "https://animeblkom.net",
   arWorker: "https://scaraperdewitanime.ossoss123w.workers.dev",
+  a4u: "https://animee4up.com",
+  a4uS2: "https://4x.xnvnex4.shop",
   hd1: "https://monoschinos2.com",
   hd1Alt: "https://monoschinos.st",
   hd2: "https://tioanime.com",
@@ -505,8 +507,8 @@ function isDirectMediaUrl(rawUrl) {
 function inferQuality(labelOrUrl) {
   const s = labelOrUrl.toLowerCase();
   if (s.includes("1080") || s.includes("fhd") || s.includes("full")) return "1080p";
-  if (s.includes("720") || s.includes("hd")) return "720p";
-  if (s.includes("480") || s.includes("sd") || s.includes("360")) return "480p";
+  if (s.includes("480") || /\bsd\b/i.test(s) || s.includes("360")) return "480p";
+  if (s.includes("720") || /\bhd\b/i.test(s)) return "720p";
   if (s.includes(".m3u8") || s.includes("/m3u8/")) return "Auto";
   return "720p";
 }
@@ -911,20 +913,6 @@ function parseJkAnimeServers(html) {
   }
   return out;
 }
-function parseOkAnimeSearchJson(raw) {
-  try {
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr.filter((x) => x?.slug).map((x) => ({
-      slug: String(x.slug).trim(),
-      title: decodeHtmlEntities(x.name || String(x.slug).replace(/-/g, " ")),
-      url: `${UPSTREAM.ar1}/anime/${String(x.slug).trim()}`,
-      cover: String(x.poster || "")
-    }));
-  } catch {
-    return [];
-  }
-}
 function parseOkAnimeServers(html) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -939,23 +927,6 @@ function parseOkAnimeServers(html) {
     const quality = (attrs.match(/data-umami-event-quality="([^"]+)"/i) || [])[1] || "";
     const text = m[3].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     out.push({ name: [text || serverName || "OkAnime", quality].filter(Boolean).join(" "), url });
-  }
-  return out;
-}
-function parseBlkomSearch(html) {
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  const blocks = html.split(/class="content-inner"/i).slice(1);
-  for (const blk of blocks) {
-    const chunk = blk.slice(0, 2200);
-    const urlM = chunk.match(/href="(https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\/[^"#?]+)"/i);
-    if (!urlM?.[1]) continue;
-    const url = urlM[1];
-    if (seen.has(url)) continue;
-    seen.add(url);
-    const slug = url.replace(/^https:\/\/animeblkom\.net\/(?:anime|movie|ova|special|series)\//i, "");
-    const titleM = chunk.match(/class="name"[\s\S]{0,160}<a[^>]*>([^<]+)<\/a>/i);
-    out.push({ slug, title: decodeHtmlEntities(titleM?.[1] || slug.replace(/-/g, " ")), url });
   }
   return out;
 }
@@ -983,7 +954,7 @@ async function resolveEpisodeForAllTracks(params) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
   const ctx = await resolveGlobalAnimeContext(params.slug, params.title);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
-  const cacheKey = `resolve-v4:${cleanSlug}:${epNum}`;
+  const cacheKey = `resolve-v5:${cleanSlug}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
   const cached = !params.forceRefresh ? getCached(cacheKey) : null;
   let allTracks;
   let diagnostics;
@@ -1197,39 +1168,18 @@ async function resolveEpisodeForAllTracks(params) {
       let count = 0;
       let errMsg = "";
       try {
-        const [okHtml, blkHtml] = await Promise.all([
-          fetchTextUpstream(`${UPSTREAM.ar1}/episode/${encodeURIComponent(cleanSlug)}-episode-${epNum}`, {}, 4800).catch(() => ""),
-          fetchTextUpstream(`${UPSTREAM.ar2}/watch/${encodeURIComponent(cleanSlug)}/${epNum}`, {}, 4800).catch(() => "")
+        const [a4uServers, okHtml, blkHtml] = await Promise.all([
+          resolveAnime4UpHardsubServers(cleanSlug, aliases, epNum).catch(() => []),
+          fetchTextUpstream(`${UPSTREAM.ar1}/episode/${encodeURIComponent(cleanSlug)}-episode-${epNum}`, {}, 2200).catch(() => ""),
+          fetchTextUpstream(`${UPSTREAM.ar2}/watch/${encodeURIComponent(cleanSlug)}/${epNum}`, {}, 2200).catch(() => "")
         ]);
         let okSrvs = parseOkAnimeServers(okHtml);
         let blkSrvs = parseBlkomServers(blkHtml);
-        if (!okSrvs.length && aliases.length) {
-          for (const q of aliases.slice(0, 2)) {
-            const okRaw = await fetchTextUpstream(`${UPSTREAM.ar1}/api/search?q=${encodeURIComponent(q)}`, {}, 4500).catch(() => "");
-            const bestOk = pickBestTitleMatch(parseOkAnimeSearchJson(okRaw), aliases);
-            if (bestOk?.slug) {
-              const h = await fetchTextUpstream(`${UPSTREAM.ar1}/episode/${encodeURIComponent(bestOk.slug)}-episode-${epNum}`, {}, 4500).catch(() => "");
-              okSrvs = parseOkAnimeServers(h);
-              if (okSrvs.length) break;
-            }
-          }
-        }
-        if (!blkSrvs.length && aliases.length) {
-          for (const q of aliases.slice(0, 2)) {
-            const blkSearch = await fetchTextUpstream(`${UPSTREAM.ar2}/search?query=${encodeURIComponent(q)}`, {}, 4500).catch(() => "");
-            const bestBlk = pickBestTitleMatch(parseBlkomSearch(blkSearch), aliases);
-            if (bestBlk?.slug) {
-              const h = await fetchTextUpstream(`${UPSTREAM.ar2}/watch/${encodeURIComponent(bestBlk.slug)}/${epNum}`, {}, 4500).catch(() => "");
-              blkSrvs = parseBlkomServers(h);
-              if (blkSrvs.length) break;
-            }
-          }
-        }
-        for (const s of [...okSrvs, ...blkSrvs]) {
+        for (const s of [...a4uServers, ...okSrvs, ...blkSrvs]) {
           if (addCand(s.name, s.url, "ar")) count++;
         }
         if (count === 0 && aliases[0]) {
-          const shHtml = await fetchTextUpstream(`${UPSTREAM.hd3}/?s=${encodeURIComponent(aliases[0])}`, {}, 4500).catch(() => "");
+          const shHtml = await fetchTextUpstream(`${UPSTREAM.hd3}/?s=${encodeURIComponent(aliases[0])}`, {}, 4e3).catch(() => "");
           const shMatches = [];
           const cardRe = /<a[^>]+href="(https:\/\/shahiid-anime\.net\/(?:series|seasons|episodes)\/[^"#?]+)"[^>]*title="([^"]+)"/gi;
           let cm;
@@ -1238,11 +1188,11 @@ async function resolveEpisodeForAllTracks(params) {
           }
           const bestSh = pickBestTitleMatch(shMatches, aliases);
           if (bestSh?.url) {
-            const sHtml = await fetchTextUpstream(bestSh.url, {}, 4500).catch(() => "");
+            const sHtml = await fetchTextUpstream(bestSh.url, {}, 3800).catch(() => "");
             const epLinkRe = new RegExp(`href="(https:\\/\\/shahiid-anime\\.net\\/episodes\\/[^"#?]*?-${epNum}(?:\\/|["'#?]))`, "i");
             const epLink = sHtml.match(epLinkRe)?.[1]?.replace(/["'#?]$/, "") || "";
             if (epLink) {
-              const epHtml = await fetchTextUpstream(epLink, {}, 4500).catch(() => "");
+              const epHtml = await fetchTextUpstream(epLink, {}, 3800).catch(() => "");
               for (const m of epHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)) {
                 if (addCand("Shahiid", m[1], "ar")) count++;
               }
@@ -1253,7 +1203,7 @@ async function resolveEpisodeForAllTracks(params) {
         errMsg = e?.message || "error";
       }
       recordDiag({
-        provider: "OkAnime/Blkom/Shahiid",
+        provider: "Anime4Up/Shahiid/OkAnime/Blkom",
         audio: "ar",
         status: count > 0 ? "ok" : errMsg ? "http_error" : "no_match",
         latencyMs: Date.now() - t0,
@@ -1261,6 +1211,48 @@ async function resolveEpisodeForAllTracks(params) {
         directCount: 0,
         detail: count > 0 ? `${count} embeds AR` : errMsg || "Sin coincidencia AR o protegido por Cloudflare"
       });
+    })();
+    let a4uS2Track = null;
+    let a4uS2Subs = [];
+    const a4uS2Task = (async () => {
+      const t0 = Date.now();
+      const s2 = await resolveAnime4UpS2Data(ctx.malId, epNum);
+      if (s2?.hlsUrl) {
+        a4uS2Subs = s2.subtitles;
+        a4uS2Track = {
+          id: `a4u-s2-1080p-${ctx.malId}-${epNum}`,
+          audio: "jp-sub",
+          provider: "Original JP 1080p (Clean)",
+          quality: s2.quality || "1080p",
+          kind: "hls",
+          codecHint: "h264",
+          streamUrl: buildMediaProxyPath(s2.hlsUrl, s2.referer),
+          rawUrl: s2.hlsUrl,
+          referer: s2.referer,
+          isDirect: true,
+          cleanRaw: true,
+          embeddedSubtitles: s2.subtitles
+        };
+        recordDiag({
+          provider: "Original JP 1080p (Clean)",
+          audio: "jp-sub",
+          status: "ok",
+          latencyMs: Date.now() - t0,
+          candidateCount: 1,
+          directCount: 1,
+          detail: `HLS 1080p H.264/AAC limpio \xB7 Subs AR nativos: ${s2.subtitles.length > 0 ? "AR\u2713" : "AR\u2014"}`
+        });
+      } else {
+        recordDiag({
+          provider: "Original JP 1080p (Clean)",
+          audio: "jp-sub",
+          status: "no_match",
+          latencyMs: Date.now() - t0,
+          candidateCount: 0,
+          directCount: 0,
+          detail: "Sin stream S2 1080p para este ID/episodio"
+        });
+      }
     })();
     let megaPlayTrack = null;
     const megaPlayTask = (async () => {
@@ -1309,6 +1301,7 @@ async function resolveEpisodeForAllTracks(params) {
     const skipSlowAr = params.requestedAudio !== "ar";
     const fastArTask = skipSlowAr ? Promise.resolve() : arTask;
     await Promise.all([
+      a4uS2Task,
       megaPlayTask,
       av1MainTask,
       av1DubTask(["-latino", "-audio-latino"], "es-lat", "AnimeAV1 Latino"),
@@ -1323,17 +1316,26 @@ async function resolveEpisodeForAllTracks(params) {
       const s = `${u} ${name}`.toLowerCase();
       if (isYourUploadLike(s)) return 130;
       if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 126;
+      if (s.includes("vidmoly")) return 124;
       if (s.includes("vidhide") || s.includes("ryderjet") || s.includes("streamwish") || s.includes("wish")) return 120;
       if (s.includes("ok.ru")) return 118;
       if (s.includes("bkvideo") || s.includes("sendvid")) return 116;
+      if (s.includes("mp4upload") && /fhd|1080/i.test(s)) return 122;
+      if (s.includes("mp4upload")) return 114;
       if (s.includes("voe.")) return 110;
-      if (s.includes("mp4upload")) return 106;
       if (s.includes("zilla-networks.com")) return 104;
       if (s.includes("filemoon") || s.includes("byselapuix")) return 92;
       if (s.includes("uqload") || s.includes("goodstream")) return 78;
       return 45;
     };
-    candidates.sort((a, b) => extractScore(b.url, b.name) - extractScore(a.url, a.name));
+    candidates.sort((a, b) => {
+      if (params.requestedAudio === "ar") {
+        const aAr = a.audio === "ar" ? 1 : 0;
+        const bAr = b.audio === "ar" ? 1 : 0;
+        if (aAr !== bAr) return bAr - aAr;
+      }
+      return extractScore(b.url, b.name) - extractScore(a.url, a.name);
+    });
     const topCandidates = candidates.slice(0, 8);
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
@@ -1378,7 +1380,30 @@ async function resolveEpisodeForAllTracks(params) {
     ];
     const browserCompat = probedAll.filter((t) => t.codecHint !== "hevc");
     const sortedBackups = browserCompat.sort(preSort);
-    allTracks = megaPlayTrack ? [megaPlayTrack, ...sortedBackups] : sortedBackups;
+    const cleanSubsMerged = [];
+    const seenSubKey = /* @__PURE__ */ new Set();
+    const pushMergedSub = (s) => {
+      const k = `${s.srclang}:${s.url}`;
+      if (!s?.url || seenSubKey.has(k)) return;
+      seenSubKey.add(k);
+      cleanSubsMerged.push(s);
+    };
+    const mpTrackTyped = megaPlayTrack;
+    const s2TrackTyped = a4uS2Track;
+    for (const s of a4uS2Subs) pushMergedSub(s);
+    for (const s of mpTrackTyped?.embeddedSubtitles || []) pushMergedSub(s);
+    if (s2TrackTyped && cleanSubsMerged.length) {
+      s2TrackTyped.embeddedSubtitles = cleanSubsMerged;
+      if (mpTrackTyped?.intro) s2TrackTyped.intro = mpTrackTyped.intro;
+      if (mpTrackTyped?.outro) s2TrackTyped.outro = mpTrackTyped.outro;
+    }
+    if (mpTrackTyped && cleanSubsMerged.length) {
+      mpTrackTyped.embeddedSubtitles = cleanSubsMerged;
+    }
+    const cleanHeads = [];
+    if (s2TrackTyped) cleanHeads.push(s2TrackTyped);
+    if (mpTrackTyped) cleanHeads.push(mpTrackTyped);
+    allTracks = [...cleanHeads, ...sortedBackups];
     for (const diag of diagnostics) {
       diag.directCount = allTracks.filter((t) => t.audio === diag.audio).length;
     }
@@ -1407,14 +1432,18 @@ async function resolveEpisodeForAllTracks(params) {
     ar: "\xC1rabe"
   };
   const audioOrder = ["jp-sub", "es-lat", "es-cast", "ar"];
+  const hasCleanArTrack = allTracks.some(
+    (t) => t.cleanRaw && (t.embeddedSubtitles || []).some((s) => s.srclang === "ar")
+  );
   const availableAudios = audioOrder.map((id) => {
     const matching = allTracks.filter((t) => t.audio === id && t.isDirect);
+    const effectiveCount = id === "ar" && matching.length === 0 && hasCleanArTrack ? allTracks.filter((t) => t.cleanRaw).length : matching.length;
     return {
       id,
       label: audioLabels[id],
-      count: matching.length,
-      directCount: matching.length,
-      available: matching.length > 0
+      count: effectiveCount,
+      directCount: effectiveCount,
+      available: effectiveCount > 0
     };
   });
   let activeAudio = params.requestedAudio !== "auto" ? params.requestedAudio : "jp-sub";
@@ -1424,6 +1453,12 @@ async function resolveEpisodeForAllTracks(params) {
     if (preferred) activeAudio = preferred.id;
   }
   let tracksForAudio = allTracks.filter((t) => t.audio === activeAudio && t.isDirect);
+  if (activeAudio === "ar" && !tracksForAudio.length && allTracks.length > 0) {
+    const cleanRawTracks = allTracks.filter((t) => t.cleanRaw && t.isDirect);
+    if (cleanRawTracks.length > 0) {
+      tracksForAudio = cleanRawTracks;
+    }
+  }
   if (!tracksForAudio.length && allTracks.length > 0) {
     const fallbackAudio = availableAudios.find((a) => a.id === "jp-sub" && a.directCount > 0) || availableAudios.find((a) => a.directCount > 0);
     if (fallbackAudio) {
@@ -1432,6 +1467,7 @@ async function resolveEpisodeForAllTracks(params) {
       usedGlobalFallback = true;
     }
   }
+  const hardsubArTracks = allTracks.filter((t) => t.audio === "ar" && t.isDirect && !t.cleanRaw);
   return {
     slug: cleanSlug,
     ep: epNum,
@@ -1443,9 +1479,287 @@ async function resolveEpisodeForAllTracks(params) {
     usedGlobalFallback,
     availableAudios,
     tracks: tracksForAudio,
+    hasHardsubAr: hardsubArTracks.length > 0,
+    hardsubArCount: hardsubArTracks.length,
+    hasCleanRaw: allTracks.some((t) => Boolean(t.cleanRaw)),
+    cleanTracks: allTracks.filter((t) => Boolean(t.cleanRaw) && t.isDirect),
     allTracksCount: allTracks.length,
     diagnostics
   };
+}
+function parseAnime4UpS2Stream(html) {
+  const src = String(html || "");
+  const m = src.match(/https:\/\/cdn\d*\.[a-z0-9.-]+\/\?token=[A-Za-z0-9._~-]+/i);
+  if (m?.[0] && isSafeExternalUrl(m[0])) return m[0];
+  const m3u8 = src.match(/https:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
+  if (m3u8?.[0] && isSafeExternalUrl(m3u8[0]) && !isDecoyVideoUrl(m3u8[0])) return m3u8[0];
+  return "";
+}
+function parseAnime4UpS2ArabicVtts(html) {
+  const src = String(html || "");
+  const found = [
+    .../* @__PURE__ */ new Set([
+      ...Array.from(
+        src.matchAll(/https:\/\/animee4up\.com\/[^\s"'<>\\]+\.vtt(?:\?[^\s"'<>\\]*)?/gi),
+        (m) => decodeHtmlEntities(m[0])
+      )
+    ])
+  ];
+  found.sort((a, b) => {
+    const score = (u) => /arabic-synced/i.test(u) ? 3 : /arabic|ar/i.test(u) ? 2 : /vnx-subtitle/i.test(u) ? 1 : 0;
+    return score(b) - score(a);
+  });
+  return found.slice(0, 2).map((url, idx) => ({
+    lang: "ara",
+    srclang: "ar",
+    label: idx === 0 ? "\xC1rabe" : `\xC1rabe #${idx + 1}`,
+    url
+  }));
+}
+async function resolveAnime4UpS2Data(malId, epNum) {
+  if (!malId) return null;
+  const cacheKey = `a4u-s2:v1:${malId}:${epNum}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached === "none" ? null : cached;
+  const pageUrl = `${UPSTREAM.a4uS2}/Anime4up-S2/mal/${malId}/${epNum}/sub/`;
+  try {
+    const res = await fetchWithTimeout(
+      pageUrl,
+      {
+        headers: {
+          "User-Agent": BROWSER_UA,
+          Referer: `${UPSTREAM.a4u}/`
+        }
+      },
+      4500
+    );
+    if (!res.ok) {
+      setCached(cacheKey, "none", 5 * 60 * 1e3);
+      return null;
+    }
+    const html = await res.text();
+    const hlsUrl = parseAnime4UpS2Stream(html);
+    if (!hlsUrl) {
+      setCached(cacheKey, "none", 5 * 60 * 1e3);
+      return null;
+    }
+    let quality = "1080p";
+    try {
+      const mRes = await fetchWithTimeout(
+        hlsUrl,
+        { headers: { "User-Agent": BROWSER_UA, Referer: `${UPSTREAM.a4uS2}/` } },
+        3200
+      );
+      if (!mRes.ok) {
+        setCached(cacheKey, "none", 3 * 60 * 1e3);
+        return null;
+      }
+      const mTxt = await mRes.text();
+      if (!mTxt.includes("#EXTM3U")) {
+        setCached(cacheKey, "none", 3 * 60 * 1e3);
+        return null;
+      }
+      if (/1920x1080|1080p/i.test(mTxt)) quality = "1080p";
+      else if (/1280x720|720p/i.test(mTxt)) quality = "720p";
+      else quality = "Auto";
+    } catch {
+      return null;
+    }
+    const subtitles = parseAnime4UpS2ArabicVtts(html);
+    const result = {
+      hlsUrl,
+      referer: `${UPSTREAM.a4uS2}/`,
+      quality,
+      subtitles
+    };
+    setCached(cacheKey, result, 10 * 60 * 1e3);
+    return result;
+  } catch {
+    return null;
+  }
+}
+function matchAnime4UpEpisodeLink(epLinks, epNum) {
+  const n = Math.max(1, Math.floor(Number(epNum) || 1));
+  const padded = String(n).padStart(2, "0");
+  const arRe = new RegExp(`(?:\u0627\u0644\u062D\u0644\u0642\u0629|episode|ep)[-_]?0*${n}(?:[-_/?#]|$)`, "i");
+  const numRe = new RegExp(`(?:^|[-_/])(?:${n}|${padded})(?:-(?:\u0648\u0627\u0644\u0627\u062E\u064A\u0631\u0629|\u0627\u0644\u0623\u062E\u064A\u0631\u0629|\u0645\u062A\u0631\u062C\u0645\u0629|\u0645\u062F\u0628\u0644\u062C\u0629|final))?(?:[-_/?#]|$)`, "i");
+  for (const raw of epLinks) {
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+    }
+    if (arRe.test(decoded)) return raw;
+  }
+  for (const raw of epLinks) {
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+    }
+    if (numRe.test(decoded)) return raw;
+  }
+  return "";
+}
+function normalizeAnime4UpQuality(rawQ) {
+  const q = String(rawQ || "").trim();
+  if (/fhd|1080/i.test(q)) return "FHD 1080p";
+  if (/\bhd\b|720/i.test(q)) return "HD 720p";
+  if (/\bsd\b|480/i.test(q)) return "SD 480p";
+  if (/متعدد/i.test(q)) return "HD";
+  return q || "HD";
+}
+function scoreAnime4UpServerRow(name, rawQ) {
+  const n = String(name || "").toLowerCase();
+  const q = String(rawQ || "").toLowerCase();
+  let score = 0;
+  if (n.includes("vidmoly")) score = 200;
+  else if (n.includes("mp4upload")) score = 185;
+  else if (n.includes("sendvid") || n.includes("bkvideo") || n.includes("ok.ru")) score = 150;
+  else if (n.includes("voe")) score = 110;
+  else score = 40;
+  if (/fhd|1080/i.test(q)) score += 40;
+  else if (/متعدد|\bhd\b|720/i.test(q)) score += 20;
+  else if (/\bsd\b|480/i.test(q)) score += 5;
+  return score;
+}
+async function resolveAnime4UpHardsubServers(cleanSlug, aliases, epNum) {
+  const tryLoadEp = async (epUrl) => {
+    try {
+      const res = await fetchWithTimeout(epUrl, { headers: { "User-Agent": BROWSER_UA } }, 3800);
+      if (!res.ok) return [];
+      const finalUrl = res.url || epUrl;
+      const cookie = (res.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+      const html = await res.text();
+      const epId = html.match(/episodeId\s*=\s*(\d+)/)?.[1];
+      if (!epId) return [];
+      const rows = [
+        ...html.matchAll(
+          /<li[^>]*data-watch="([^"]+)"[\s\S]{0,260}?<bdi class="watch-server-name">([^<]+)<\/bdi>[\s\S]{0,120}?class="quality"[^>]*>([^<]+)<\/span>/gi
+        )
+      ].map((m) => ({
+        id: m[1],
+        name: m[2].trim(),
+        q: m[3].trim(),
+        score: scoreAnime4UpServerRow(m[2].trim(), m[3].trim())
+      })).filter((r) => !/megamax|dood|anime4up-s5|anime4up2|^mega$|mega\.nz|vik1ngfile|vikingfile|^vk$/i.test(r.name)).sort((a, b) => b.score - a.score).slice(0, 6);
+      if (!rows.length) return [];
+      const origin = new URL(finalUrl).origin;
+      const resolved = await Promise.all(
+        rows.map(async (row) => {
+          try {
+            const pr = await fetchWithTimeout(
+              `${finalUrl}?a4sl_media=1`,
+              {
+                method: "POST",
+                headers: {
+                  "User-Agent": BROWSER_UA,
+                  Referer: finalUrl,
+                  Origin: origin,
+                  Accept: "application/json",
+                  "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                  ...cookie ? { Cookie: cookie } : {}
+                },
+                body: new URLSearchParams({ ep: String(epId), kind: "watch", id: row.id }).toString()
+              },
+              3200
+            );
+            if (!pr.ok) return null;
+            const j = await pr.json();
+            const safe = isSafeExternalUrl(j?.play || "");
+            if (!safe) return null;
+            return {
+              name: `Anime4Up \xB7 ${row.name} (${normalizeAnime4UpQuality(row.q)})`,
+              url: safe
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+      return resolved.filter((x) => Boolean(x));
+    } catch {
+      return [];
+    }
+  };
+  const tryLoadAnimePage = async (animeUrl) => {
+    try {
+      const aHtml = await fetchTextUpstream(animeUrl, {}, 3800);
+      const epLinks = [
+        ...new Set([...aHtml.matchAll(/href="(https:\/\/animee4up\.com\/episode\/[^"]+)"/gi)].map((m) => m[1]))
+      ];
+      const matchEp = matchAnime4UpEpisodeLink(epLinks, epNum);
+      if (!matchEp) return [];
+      return await tryLoadEp(matchEp);
+    } catch {
+      return [];
+    }
+  };
+  const slugDirectEp1 = `${UPSTREAM.a4u}/episode/${encodeURIComponent(`\u0627\u0646\u0645\u064A-${cleanSlug}-\u0627\u0644\u062D\u0644\u0642\u0629-${epNum}-\u0645\u062A\u0631\u062C\u0645\u0629`)}/`;
+  const slugDirectEp2 = `${UPSTREAM.a4u}/episode/${encodeURIComponent(`${cleanSlug}-\u0627\u0644\u062D\u0644\u0642\u0629-${epNum}`)}/`;
+  const slugDirectAnime = `${UPSTREAM.a4u}/anime/${encodeURIComponent(cleanSlug)}/`;
+  const stage1 = await Promise.all([
+    tryLoadAnimePage(slugDirectAnime).catch(() => []),
+    tryLoadEp(slugDirectEp1).catch(() => []),
+    tryLoadEp(slugDirectEp2).catch(() => [])
+  ]);
+  for (const hits of stage1) {
+    if (hits.length) return hits;
+  }
+  const queries = [];
+  const pushQ = (q) => {
+    const clean = String(q || "").replace(/\s+/g, " ").trim();
+    if (clean && !queries.some((x) => x.toLowerCase() === clean.toLowerCase())) queries.push(clean);
+  };
+  if (aliases[0]) pushQ(aliases[0]);
+  const primary = aliases[0] || cleanSlug.replace(/-/g, " ");
+  const broad = primary.split(/[:\-–—]/)[0].replace(/\b(?:season|part|cour|s\d+)\b.*$/i, "").trim();
+  if (broad && broad.length >= 3) pushQ(broad);
+  if (queries.length < 2) pushQ(cleanSlug.replace(/-/g, " "));
+  const matchTargets = [cleanSlug.replace(/-/g, " "), ...aliases];
+  for (const q of queries.slice(0, 2)) {
+    try {
+      const sHtml = await fetchTextUpstream(
+        `${UPSTREAM.a4u}/?search_param=animes&s=${encodeURIComponent(q)}`,
+        {},
+        3600
+      );
+      const candidates = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const m of sHtml.matchAll(/href="(https:\/\/animee4up\.com\/anime\/([^"\/?#]+)\/?)"/gi)) {
+        const u = m[1];
+        if (seen.has(u)) continue;
+        seen.add(u);
+        let decodedSlug = m[2];
+        try {
+          decodedSlug = decodeURIComponent(m[2]);
+        } catch {
+        }
+        candidates.push({
+          slug: decodedSlug.replace(/-\d+$/, ""),
+          title: decodedSlug.replace(/-/g, " "),
+          url: u
+        });
+      }
+      if (!candidates.length) continue;
+      let best = pickBestTitleMatch(candidates, matchTargets);
+      if (!best) {
+        const qTokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+        const wantsSeason = /\b(season|s2|s3|s4|2nd|3rd|4th|part|ii|iii|movie|ova|special)\b/i.test(primary);
+        best = candidates.find((c) => {
+          const slugL = c.slug.toLowerCase();
+          if (!wantsSeason && /\b(season-?\d|2nd|3rd|4th|movie|ova|special|مدبلج)\b/i.test(slugL)) return false;
+          return qTokens.length > 0 && qTokens.every((tok) => slugL.includes(tok));
+        }) || null;
+      }
+      if (best?.url) {
+        const hits = await tryLoadAnimePage(best.url);
+        if (hits.length) return hits;
+      }
+    } catch {
+    }
+  }
+  return [];
 }
 var MEGAPLAY_ENC_KEY = "i?LMTAx0Q6,:}50U";
 var MEGAPLAY_ENC_IV = "W0;27ToaUpl_P%'c";
@@ -2000,13 +2314,13 @@ async function handleApiRequest(request, url) {
         const v = upstream.headers.get(h);
         if (v) outHeaders.set(h, v);
       }
-      if (!ct || ct.includes("octet-stream") || ct === "binary/octet-stream") {
-        if (/\.mp4(\?|#|$)/i.test(targetUrl) || /\.m4s(\?|#|$)/i.test(targetUrl)) {
+      if (!ct || ct.includes("octet-stream") || ct === "binary/octet-stream" || ct.includes("trolltech.linguist")) {
+        if (ct.includes("trolltech.linguist") || /\.ts(\?|#|$)/i.test(targetUrl)) {
+          outHeaders.set("Content-Type", "video/mp2t");
+        } else if (/\.mp4(\?|#|$)/i.test(targetUrl) || /\.m4s(\?|#|$)/i.test(targetUrl)) {
           outHeaders.set("Content-Type", "video/mp4");
         } else if (/\.webm(\?|#|$)/i.test(targetUrl)) {
           outHeaders.set("Content-Type", "video/webm");
-        } else if (/\.ts(\?|#|$)/i.test(targetUrl)) {
-          outHeaders.set("Content-Type", "video/mp2t");
         } else {
           outHeaders.set("Content-Type", "video/mp4");
         }
@@ -2080,20 +2394,33 @@ async function handleApiRequest(request, url) {
       if (!malId && !anilistId) {
         return jsonResponse({ success: true, tracks: [], reason: "no_mal_id", likelyHardsub: true });
       }
-      const mp = await resolveMegaPlayData(malId ? Number(malId) : null, anilistId, ep);
-      if (mp && mp.subtitles.length > 0) {
+      const [mp, a4uS2] = await Promise.all([
+        resolveMegaPlayData(malId ? Number(malId) : null, anilistId, ep),
+        resolveAnime4UpS2Data(malId ? Number(malId) : null, ep)
+      ]);
+      const combinedNativeSubs = [];
+      const seenNativeSub = /* @__PURE__ */ new Set();
+      for (const s of [...a4uS2?.subtitles || [], ...mp?.subtitles || []]) {
+        const k = `${s.srclang}:${s.url}`;
+        if (!s?.url || seenNativeSub.has(k)) continue;
+        seenNativeSub.add(k);
+        combinedNativeSubs.push(s);
+      }
+      if (combinedNativeSubs.length > 0) {
         const mpTracks = [];
         const langCount = /* @__PURE__ */ new Map();
-        for (let i = 0; i < mp.subtitles.length; i++) {
-          const s = mp.subtitles[i];
+        for (let i = 0; i < combinedNativeSubs.length; i++) {
+          const s = combinedNativeSubs[i];
           const n = (langCount.get(s.srclang) || 0) + 1;
           langCount.set(s.srclang, n);
           const pr = s.srclang === "es" ? 1 : s.srclang === "es-419" ? 2 : s.srclang === "ar" ? 3 : s.srclang === "en" ? 4 : 10;
+          const cleanLabel = n > 1 ? `${s.label.replace(/\s*#\d+$/, "")} #${n}` : s.label;
           mpTracks.push({
             id: `mp-${s.srclang}-${n}-${i}`,
             lang: s.lang,
             srclang: s.srclang,
-            label: s.label,
+            label: cleanLabel,
+            baseLabel: cleanLabel,
             priority: pr,
             rawUrl: s.url,
             vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(s.url)}`,
@@ -2110,7 +2437,7 @@ async function handleApiRequest(request, url) {
         let recArId = natAr?.id || "";
         if (natEs) {
           natEs.recommended = true;
-          natEs.label = `${natEs.label} \u2713 Sync`;
+          natEs.label = `${natEs.baseLabel} \u2713 Sync`;
         } else {
           const src = natEn || natAr || mpTracks[0];
           if (src) {
@@ -2118,7 +2445,8 @@ async function handleApiRequest(request, url) {
               id: `mp-auto-es-${src.id}`,
               lang: "spa",
               srclang: "es",
-              label: `Espa\xF1ol (Sync ${src.label} \u2713)`,
+              label: `Espa\xF1ol (Sync ${src.baseLabel})`,
+              baseLabel: "Espa\xF1ol",
               priority: 1,
               rawUrl: src.rawUrl,
               vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=es`,
@@ -2134,7 +2462,7 @@ async function handleApiRequest(request, url) {
         }
         if (natAr) {
           natAr.recommended = true;
-          natAr.label = `${natAr.label} \u2713 Sync`;
+          natAr.label = `${natAr.baseLabel} \u2713 Sync`;
         } else {
           const src = natEs || natEn || mpTracks[0];
           if (src) {
@@ -2142,7 +2470,8 @@ async function handleApiRequest(request, url) {
               id: `mp-auto-ar-${src.id}`,
               lang: "ara",
               srclang: "ar",
-              label: `\xC1rabe (Sync ${src.label} \u2713)`,
+              label: `\xC1rabe (Sync ${src.baseLabel})`,
+              baseLabel: "\xC1rabe",
               priority: 3,
               rawUrl: src.rawUrl,
               vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(src.rawUrl)}&tl=ar`,
@@ -2165,14 +2494,15 @@ async function handleApiRequest(request, url) {
         });
         const mpPayload = {
           success: true,
-          source: "megaplay-exact",
+          source: a4uS2?.subtitles?.length ? "a4u-megaplay-exact" : "megaplay-exact",
           malId,
           season,
           format: detectedFormat || "UNKNOWN",
           likelyHardsub: false,
+          hasNativeArabic: Boolean(natAr),
           recommendedArId: recArId,
           recommendedEsId: recEsId,
-          tracks: mpTracks
+          tracks: mpTracks.map(({ baseLabel: _b, ...rest }) => rest)
         };
         setCached(cacheKey, mpPayload, 20 * 60 * 1e3);
         return jsonResponse(mpPayload);
@@ -2382,7 +2712,7 @@ async function handleApiRequest(request, url) {
       });
     }
     try {
-      const subHeaders = /mysubsplay|megaplay/i.test(rawUrl) ? { Referer: "https://megaplay.buzz/", Origin: "https://megaplay.buzz" } : {};
+      const subHeaders = /mysubsplay|megaplay/i.test(rawUrl) ? { Referer: "https://megaplay.buzz/", Origin: "https://megaplay.buzz" } : /animee4up|anime4up|xnvnex/i.test(rawUrl) ? { Referer: `${UPSTREAM.a4uS2}/` } : {};
       const text = await fetchTextUpstream(rawUrl, subHeaders, 9e3);
       let vtt = srtToCleanVtt(text);
       if (!vtt.includes("-->")) {

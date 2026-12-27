@@ -706,8 +706,8 @@ export function isDirectMediaUrl(rawUrl: string): boolean {
 export function inferQuality(labelOrUrl: string): '1080p' | '720p' | '480p' | 'Auto' {
   const s = labelOrUrl.toLowerCase();
   if (s.includes('1080') || s.includes('fhd') || s.includes('full')) return '1080p';
-  if (s.includes('720') || s.includes('hd')) return '720p';
-  if (s.includes('480') || s.includes('sd') || s.includes('360')) return '480p';
+  if (s.includes('480') || /\bsd\b/i.test(s) || s.includes('360')) return '480p';
+  if (s.includes('720') || /\bhd\b/i.test(s)) return '720p';
   if (s.includes('.m3u8') || s.includes('/m3u8/')) return 'Auto';
   return '720p';
 }
@@ -1682,11 +1682,13 @@ export async function resolveEpisodeForAllTracks(params: {
       const s = `${u} ${name}`.toLowerCase();
       if (isYourUploadLike(s)) return 130;
       if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 126;
+      if (s.includes('vidmoly')) return 124;
       if (s.includes('vidhide') || s.includes('ryderjet') || s.includes('streamwish') || s.includes('wish')) return 120;
       if (s.includes('ok.ru')) return 118;
       if (s.includes('bkvideo') || s.includes('sendvid')) return 116;
+      if (s.includes('mp4upload') && /fhd|1080/i.test(s)) return 122;
+      if (s.includes('mp4upload')) return 114;
       if (s.includes('voe.')) return 110;
-      if (s.includes('mp4upload')) return 106;
       if (s.includes('zilla-networks.com')) return 104;
       if (s.includes('filemoon') || s.includes('byselapuix')) return 92;
       if (s.includes('uqload') || s.includes('goodstream')) return 78;
@@ -1862,6 +1864,8 @@ export async function resolveEpisodeForAllTracks(params: {
     }
   }
 
+  const hardsubArTracks = allTracks.filter((t) => t.audio === 'ar' && t.isDirect && !t.cleanRaw);
+
   return {
     slug: cleanSlug,
     ep: epNum,
@@ -1873,6 +1877,8 @@ export async function resolveEpisodeForAllTracks(params: {
     usedGlobalFallback,
     availableAudios,
     tracks: tracksForAudio,
+    hasHardsubAr: hardsubArTracks.length > 0,
+    hardsubArCount: hardsubArTracks.length,
     hasCleanRaw: allTracks.some((t) => Boolean(t.cleanRaw)),
     cleanTracks: allTracks.filter((t) => Boolean(t.cleanRaw) && t.isDirect),
     allTracksCount: allTracks.length,
@@ -1994,12 +2000,61 @@ async function resolveAnime4UpS2Data(
   }
 }
 
+export function matchAnime4UpEpisodeLink(epLinks: string[], epNum: number): string {
+  const n = Math.max(1, Math.floor(Number(epNum) || 1));
+  const padded = String(n).padStart(2, '0');
+  const arRe = new RegExp(`(?:الحلقة|episode|ep)[-_]?0*${n}(?:[-_/?#]|$)`, 'i');
+  const numRe = new RegExp(`(?:^|[-_/])(?:${n}|${padded})(?:-(?:والاخيرة|الأخيرة|مترجمة|مدبلجة|final))?(?:[-_/?#]|$)`, 'i');
+  for (const raw of epLinks) {
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      // keep raw
+    }
+    if (arRe.test(decoded)) return raw;
+  }
+  for (const raw of epLinks) {
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      // keep raw
+    }
+    if (numRe.test(decoded)) return raw;
+  }
+  return '';
+}
+
+function normalizeAnime4UpQuality(rawQ: string): string {
+  const q = String(rawQ || '').trim();
+  if (/fhd|1080/i.test(q)) return 'FHD 1080p';
+  if (/\bhd\b|720/i.test(q)) return 'HD 720p';
+  if (/\bsd\b|480/i.test(q)) return 'SD 480p';
+  if (/متعدد/i.test(q)) return 'HD';
+  return q || 'HD';
+}
+
+function scoreAnime4UpServerRow(name: string, rawQ: string): number {
+  const n = String(name || '').toLowerCase();
+  const q = String(rawQ || '').toLowerCase();
+  let score = 0;
+  if (n.includes('vidmoly')) score = 200;
+  else if (n.includes('mp4upload')) score = 185;
+  else if (n.includes('sendvid') || n.includes('bkvideo') || n.includes('ok.ru')) score = 150;
+  else if (n.includes('voe')) score = 110;
+  else score = 40;
+  if (/fhd|1080/i.test(q)) score += 40;
+  else if (/متعدد|\bhd\b|720/i.test(q)) score += 20;
+  else if (/\bsd\b|480/i.test(q)) score += 5;
+  return score;
+}
+
 async function resolveAnime4UpHardsubServers(
   cleanSlug: string,
   aliases: string[],
   epNum: number
 ): Promise<Array<{ name: string; url: string }>> {
-  const out: Array<{ name: string; url: string }> = [];
   const tryLoadEp = async (epUrl: string): Promise<Array<{ name: string; url: string }>> => {
     try {
       const res = await fetchWithTimeout(epUrl, { headers: { 'User-Agent': BROWSER_UA } }, 3800);
@@ -2016,10 +2071,17 @@ async function resolveAnime4UpHardsubServers(
           /<li[^>]*data-watch="([^"]+)"[\s\S]{0,260}?<bdi class="watch-server-name">([^<]+)<\/bdi>[\s\S]{0,120}?class="quality"[^>]*>([^<]+)<\/span>/gi
         ),
       ]
-        .map((m) => ({ id: m[1], name: m[2].trim(), q: m[3].trim() }))
-        // Skip mega/anivault iframes that wrap megaplay; prioritize direct-extractable FHD embeds
-        .filter((r) => !/megamax|dood|anime4up-s5|anime4up2/i.test(r.name))
-        .slice(0, 4);
+        .map((m) => ({
+          id: m[1],
+          name: m[2].trim(),
+          q: m[3].trim(),
+          score: scoreAnime4UpServerRow(m[2].trim(), m[3].trim()),
+        }))
+        // Exclude iframe-only / unextractable / slow hosts; keep Mp4upload FHD/HD/SD, Vidmoly, Sendvid, OK, VOE
+        .filter((r) => !/megamax|dood|anime4up-s5|anime4up2|^mega$|mega\.nz|vik1ngfile|vikingfile|^vk$/i.test(r.name))
+        // Sort BEFORE slicing so FHD Mp4upload & Vidmoly never get pushed out by low-priority rows!
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 6);
       if (!rows.length) return [];
       const origin = new URL(finalUrl).origin;
       const resolved = await Promise.all(
@@ -2045,7 +2107,10 @@ async function resolveAnime4UpHardsubServers(
             const j = (await pr.json()) as { play?: string };
             const safe = isSafeExternalUrl(j?.play || '');
             if (!safe) return null;
-            return { name: `Anime4Up · ${row.name} (${row.q})`, url: safe };
+            return {
+              name: `Anime4Up · ${row.name} (${normalizeAnime4UpQuality(row.q)})`,
+              url: safe,
+            };
           } catch {
             return null;
           }
@@ -2057,16 +2122,54 @@ async function resolveAnime4UpHardsubServers(
     }
   };
 
-  // 1) Try direct slug pattern first
-  const directEpUrl = `${UPSTREAM.a4u}/episode/${encodeURIComponent(cleanSlug)}-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-${epNum}/`;
-  const directHits = await tryLoadEp(directEpUrl);
-  if (directHits.length) return directHits;
+  const tryLoadAnimePage = async (animeUrl: string): Promise<Array<{ name: string; url: string }>> => {
+    try {
+      const aHtml = await fetchTextUpstream(animeUrl, {}, 3800);
+      const epLinks = [
+        ...new Set([...aHtml.matchAll(/href="(https:\/\/animee4up\.com\/episode\/[^"]+)"/gi)].map((m) => m[1])),
+      ];
+      const matchEp = matchAnime4UpEpisodeLink(epLinks, epNum);
+      if (!matchEp) return [];
+      return await tryLoadEp(matchEp);
+    } catch {
+      return [];
+    }
+  };
 
-  // 2) Search fallback on Anime4Up
-  if (aliases[0]) {
+  // 1) Parallel direct hits: `/anime/<cleanSlug>/` + common Arabic episode URL patterns
+  const slugDirectEp1 = `${UPSTREAM.a4u}/episode/${encodeURIComponent(`انمي-${cleanSlug}-الحلقة-${epNum}-مترجمة`)}/`;
+  const slugDirectEp2 = `${UPSTREAM.a4u}/episode/${encodeURIComponent(`${cleanSlug}-الحلقة-${epNum}`)}/`;
+  const slugDirectAnime = `${UPSTREAM.a4u}/anime/${encodeURIComponent(cleanSlug)}/`;
+
+  const stage1 = await Promise.all([
+    tryLoadAnimePage(slugDirectAnime).catch(() => []),
+    tryLoadEp(slugDirectEp1).catch(() => []),
+    tryLoadEp(slugDirectEp2).catch(() => []),
+  ]);
+  for (const hits of stage1) {
+    if (hits.length) return hits;
+  }
+
+  // 2) Progressive search fallback (exact alias first, then broader franchise prefix before colon/season)
+  const queries: string[] = [];
+  const pushQ = (q: string) => {
+    const clean = String(q || '').replace(/\s+/g, ' ').trim();
+    if (clean && !queries.some((x) => x.toLowerCase() === clean.toLowerCase())) queries.push(clean);
+  };
+  if (aliases[0]) pushQ(aliases[0]);
+  const primary = aliases[0] || cleanSlug.replace(/-/g, ' ');
+  const broad = primary
+    .split(/[:\-–—]/)[0]
+    .replace(/\b(?:season|part|cour|s\d+)\b.*$/i, '')
+    .trim();
+  if (broad && broad.length >= 3) pushQ(broad);
+  if (queries.length < 2) pushQ(cleanSlug.replace(/-/g, ' '));
+
+  const matchTargets = [cleanSlug.replace(/-/g, ' '), ...aliases];
+  for (const q of queries.slice(0, 2)) {
     try {
       const sHtml = await fetchTextUpstream(
-        `${UPSTREAM.a4u}/?search_param=animes&s=${encodeURIComponent(aliases[0])}`,
+        `${UPSTREAM.a4u}/?search_param=animes&s=${encodeURIComponent(q)}`,
         {},
         3600
       );
@@ -2076,20 +2179,40 @@ async function resolveAnime4UpHardsubServers(
         const u = m[1];
         if (seen.has(u)) continue;
         seen.add(u);
-        candidates.push({ slug: decodeURIComponent(m[2]).replace(/-\d+$/, ''), title: decodeURIComponent(m[2]).replace(/-/g, ' '), url: u });
+        let decodedSlug = m[2];
+        try {
+          decodedSlug = decodeURIComponent(m[2]);
+        } catch {
+          // keep encoded
+        }
+        candidates.push({
+          slug: decodedSlug.replace(/-\d+$/, ''),
+          title: decodedSlug.replace(/-/g, ' '),
+          url: u,
+        });
       }
-      const best = pickBestTitleMatch(candidates, aliases);
+      if (!candidates.length) continue;
+      let best = pickBestTitleMatch(candidates, matchTargets);
+      if (!best) {
+        // Fallback for combined EN+Romaji Anime4Up slugs (e.g. "solo-leveling-ore-dake-level-up-na-ken-ftyy")
+        const qTokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+        const wantsSeason = /\b(season|s2|s3|s4|2nd|3rd|4th|part|ii|iii|movie|ova|special)\b/i.test(primary);
+        best =
+          candidates.find((c) => {
+            const slugL = c.slug.toLowerCase();
+            if (!wantsSeason && /\b(season-?\d|2nd|3rd|4th|movie|ova|special|مدبلج)\b/i.test(slugL)) return false;
+            return qTokens.length > 0 && qTokens.every((tok) => slugL.includes(tok));
+          }) || null;
+      }
       if (best?.url) {
-        const aHtml = await fetchTextUpstream(best.url, {}, 3600).catch(() => '');
-        const epLinks = [...new Set([...aHtml.matchAll(/href="(https:\/\/animee4up\.com\/episode\/[^"]+)"/gi)].map((m) => m[1]))];
-        const matchEp = epLinks.find((u) => new RegExp(`(?:-${epNum}(?:-|/|$))`).test(decodeURIComponent(u)));
-        if (matchEp) return await tryLoadEp(matchEp);
+        const hits = await tryLoadAnimePage(best.url);
+        if (hits.length) return hits;
       }
     } catch {
-      // ignore
+      // try next query
     }
   }
-  return out;
+  return [];
 }
 
 /* ============================================================================

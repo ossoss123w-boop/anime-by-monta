@@ -546,6 +546,7 @@ import {
   signMegaPlayCdnUrl,
   parseAnime4UpS2Stream,
   parseAnime4UpS2ArabicVtts,
+  matchAnime4UpEpisodeLink,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -735,3 +736,16 @@ test('parseAnime4UpS2Stream and parseAnime4UpS2ArabicVtts extract clean HLS URL 
   assert.equal(parseAnime4UpS2Stream('<script>const src = "javascript:alert(1)";</script>'), '');
   assert.deepEqual(parseAnime4UpS2ArabicVtts('<div>no subtitles</div>'), []);
 });
+
+test('matchAnime4UpEpisodeLink matches exact Arabic/Latin episode numbers without colliding with 17/70', () => {
+  const links = [
+    'https://animee4up.com/episode/%d8%a7%d9%86%d9%85%d9%8a-tokyo-revengers-santen-sensou-hen-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-17-%d9%85%d8%aa%d8%b1%d8%ac%d9%85%d8%a9/',
+    'https://animee4up.com/episode/%d8%a7%d9%86%d9%85%d9%8a-tokyo-revengers-santen-sensou-hen-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-7-%d9%85%d8%aa%d8%b1%d8%ac%d9%85%d8%a9/',
+    'https://animee4up.com/episode/%d8%a7%d9%86%d9%85%d9%8a-tokyo-revengers-santen-sensou-hen-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-13-%d9%88%d8%a7%d9%84%d8%a7%d8%ae%d9%8a%d8%b1%d8%a9-%d9%85%d8%aa%d8%b1%d8%ac%d9%85%d8%a9/',
+  ];
+  assert.equal(matchAnime4UpEpisodeLink(links, 7), links[1]);
+  assert.equal(matchAnime4UpEpisodeLink(links, 13), links[2]);
+  assert.equal(matchAnime4UpEpisodeLink(links, 17), links[0]);
+  assert.equal(matchAnime4UpEpisodeLink(links, 70), '');
+});
+
