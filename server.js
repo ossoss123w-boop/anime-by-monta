@@ -1271,10 +1271,11 @@ async function resolveEpisodeForAllTracks(params) {
       flvJkTask,
       arTask
     ]);
+    const isYourUploadLike = (s) => /yourupload|vidcache\.net/i.test(s);
     const extractScore = (u, name) => {
       const s = `${u} ${name}`.toLowerCase();
-      if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 128;
-      if (s.includes("yourupload")) return 124;
+      if (isYourUploadLike(s)) return 130;
+      if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 126;
       if (s.includes("vidhide") || s.includes("ryderjet") || s.includes("streamwish") || s.includes("wish")) return 120;
       if (s.includes("ok.ru")) return 118;
       if (s.includes("bkvideo") || s.includes("sendvid")) return 116;
@@ -1286,7 +1287,7 @@ async function resolveEpisodeForAllTracks(params) {
       return 45;
     };
     candidates.sort((a, b) => extractScore(b.url, b.name) - extractScore(a.url, a.name));
-    const topCandidates = candidates.slice(0, 28);
+    const topCandidates = candidates.slice(0, 20);
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
         const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
@@ -1299,9 +1300,25 @@ async function resolveEpisodeForAllTracks(params) {
       const k = `${t.audio}:${t.rawUrl}`;
       if (!dedup.has(k)) dedup.set(k, t);
     }
-    const dedupList = [...dedup.values()];
+    const qRank = { "1080p": 4, "720p": 3, Auto: 2, "480p": 1 };
+    const codecRank = { h264: 4, unknown: 2, av1: 1, hevc: 0 };
+    const preSort = (a, b) => {
+      const ca = codecRank[a.codecHint];
+      const cb = codecRank[b.codecHint];
+      if (ca !== cb) return cb - ca;
+      const ya = isYourUploadLike(`${a.provider} ${a.rawUrl}`) ? 1 : 0;
+      const yb = isYourUploadLike(`${b.provider} ${b.rawUrl}`) ? 1 : 0;
+      if (ya !== yb) return yb - ya;
+      const qa = qRank[a.quality] || 0;
+      const qb = qRank[b.quality] || 0;
+      if (qa !== qb) return qb - qa;
+      if (a.kind !== b.kind) return a.kind === "mp4" ? -1 : 1;
+      return 0;
+    };
+    const dedupList = [...dedup.values()].sort(preSort);
+    const probeLimit = 4;
     const probed = await Promise.all(
-      dedupList.slice(0, 8).map(async (t) => {
+      dedupList.slice(0, probeLimit).map(async (t) => {
         const res = await probeStreamCodec(t);
         if (res === "dead") return { track: t, dead: true };
         return { track: { ...t, codecHint: res }, dead: false };
@@ -1310,21 +1327,10 @@ async function resolveEpisodeForAllTracks(params) {
     const deadDropped = probed.filter((p) => p.dead).length;
     const probedAll = [
       ...probed.filter((p) => !p.dead).map((p) => p.track),
-      ...dedupList.slice(8)
+      ...dedupList.slice(probeLimit)
     ];
     const browserCompat = probedAll.filter((t) => t.codecHint !== "hevc");
-    const qRank = { "1080p": 4, "720p": 3, Auto: 2, "480p": 1 };
-    const codecRank = { h264: 4, unknown: 2, av1: 1, hevc: 0 };
-    allTracks = browserCompat.sort((a, b) => {
-      const ca = codecRank[a.codecHint];
-      const cb = codecRank[b.codecHint];
-      if (ca !== cb) return cb - ca;
-      const qa = qRank[a.quality] || 0;
-      const qb = qRank[b.quality] || 0;
-      if (qa !== qb) return qb - qa;
-      if (a.kind !== b.kind) return a.kind === "hls" ? -1 : 1;
-      return 0;
-    });
+    allTracks = browserCompat.sort(preSort);
     for (const diag of diagnostics) {
       diag.directCount = allTracks.filter((t) => t.audio === diag.audio).length;
     }

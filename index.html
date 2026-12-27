@@ -1110,8 +1110,6 @@
       background: #000000;
       border-radius: var(--radius-lg);
       overflow: hidden;
-      isolation: isolate;
-      transform: translateZ(0);
       border: 1px solid rgba(255, 255, 255, 0.08);
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
       user-select: none;
@@ -1129,7 +1127,26 @@
       opacity: 1;
       visibility: visible;
       background: #000000;
-      transform: translateZ(0);
+    }
+    .player-shell.compat-mode {
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .player-shell.compat-mode #native-video {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .compat-video-canvas {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #000000;
     }
     .player-shell video::-webkit-media-controls { display: none !important; }
     .player-shell video::cue {
@@ -2525,6 +2542,11 @@
               playsinline
               preload="auto"
             ></video>
+            <canvas
+              id="compat-video-canvas"
+              class="compat-video-canvas hidden"
+              aria-hidden="true"
+            ></canvas>
 
             <!-- CUSTOM HTML SUBTITLE OVERLAY (ES / AR RTL) -->
             <div id="player-sub-overlay" class="player-sub-overlay hidden" aria-live="polite"></div>
@@ -2926,7 +2948,8 @@
         animeMap: 'bymonta_cache_anime_v1',
         arMap: 'bymonta_cache_ar_v3',
         hdMap: 'bymonta_cache_hd_v2',
-        preferImageProxy: 'bymonta_prefer_img_proxy_v1'
+        preferImageProxy: 'bymonta_prefer_img_proxy_v1',
+        compatCanvasMode: 'bymonta_compat_canvas_v1'
       },
       cacheMaxAgeMs: 12 * 60 * 60 * 1000,
       scheduleCacheMaxAgeMs: 30 * 60 * 1000,
@@ -3050,6 +3073,12 @@
       subtitleLikelyHardsub: false,
       manualSubtitleChoice: false,
       lastRenderedSubKey: '',
+      compatCanvasMode: (() => {
+        try { return localStorage.getItem('bymonta_compat_canvas_v1') === '1'; } catch { return false; }
+      })(),
+      compatLoopHandle: null,
+      compatLoopType: '',
+      compatLoopToken: 0,
       ownerDiagLog: [],
       watchdogTimer: null,
       watchdogActiveToken: 0,
@@ -5201,9 +5230,13 @@
           preferLang === 'ar'
             ? t.srclang === 'ar'
             : (t.srclang === 'es' || t.srclang === 'es-419')
-        ) || state.subtitleTracks?.[0];
+        ) || (preferLang === 'ar'
+          ? (state.subtitleTracks || []).find(t => t.srclang === 'es' || t.srclang === 'es-419')
+          : null);
         if (match) {
           activateRemoteSubtitle(match.vttUrl || match.rawUrl, match.label, match.srclang || preferLang, match.id, true);
+        } else if ((state.subtitleTracks || []).length > 0) {
+          disableSubtitles(true);
         } else {
           searchOpenSubtitles(true);
         }
@@ -6860,14 +6893,22 @@
           { id: 'audio', label: 'Audio / Doblaje', val: getAudioLabel(state.selectedAudio) },
           { id: 'quality', label: 'Calidad', val: getCurrentQualityLabel() },
           { id: 'speed', label: 'Velocidad', val: `${state.playbackRate || 1}x` },
-          { id: 'subs', label: 'Subtítulos', val: getCurrentSubtitleLabel() }
+          { id: 'subs', label: 'Subtítulos', val: getCurrentSubtitleLabel() },
+          { id: 'compat', label: 'Modo pantalla blanca', val: state.compatCanvasMode ? 'Activado' : 'Off' }
         ];
         rows.forEach(r => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'pset-item';
-          btn.innerHTML = `<span>${escapeHtml(r.label)}</span><span class="pset-val">${escapeHtml(r.val)} ›</span>`;
+          btn.className = `pset-item${r.id === 'compat' && state.compatCanvasMode ? ' is-selected' : ''}`;
+          btn.innerHTML = r.id === 'compat'
+            ? `<span>${escapeHtml(r.label)}</span><span class="pset-val">${escapeHtml(r.val)}</span>`
+            : `<span>${escapeHtml(r.label)}</span><span class="pset-val">${escapeHtml(r.val)} ›</span>`;
           btn.onclick = () => {
+            if (r.id === 'compat') {
+              toggleCompatCanvasMode();
+              renderPlayerSettingsPopover();
+              return;
+            }
             state.settingsMenuView = r.id;
             renderPlayerSettingsPopover();
           };
@@ -7366,18 +7407,132 @@
 
       video.addEventListener('seeked', () => {
         handlePlaybackInteraction();
+        if (state.compatCanvasMode) startCompatCanvasLoop();
         if (typeof state.activeFailOverFn === 'function' && video.readyState >= 2) {
           scheduleVideoWatchdog(video, 'seek', state.watchdogActiveToken, state.activeFailOverFn);
         }
       });
-      video.addEventListener('play', handlePlaybackInteraction);
+      video.addEventListener('play', () => {
+        handlePlaybackInteraction();
+        if (state.compatCanvasMode) startCompatCanvasLoop();
+      });
       video.addEventListener('pause', () => {
         if (!video.ended) handlePlaybackInteraction();
       });
+      window.addEventListener('resize', () => {
+        if (state.compatCanvasMode) startCompatCanvasLoop();
+      });
+      document.addEventListener('fullscreenchange', () => {
+        if (state.compatCanvasMode) startCompatCanvasLoop();
+      });
+    }
+
+    function stopCompatCanvasLoop() {
+      state.compatLoopToken += 1;
+      const video = document.getElementById('native-video');
+      if (state.compatLoopHandle !== null) {
+        if (state.compatLoopType === 'rvfc' && video && typeof video.cancelVideoFrameCallback === 'function') {
+          try { video.cancelVideoFrameCallback(state.compatLoopHandle); } catch {}
+        } else if (state.compatLoopType === 'raf') {
+          try { cancelAnimationFrame(state.compatLoopHandle); } catch {}
+        }
+        state.compatLoopHandle = null;
+        state.compatLoopType = '';
+      }
+    }
+
+    function applyCompatCanvasModeUI() {
+      const shell = document.getElementById('player-shell');
+      const canvas = document.getElementById('compat-video-canvas');
+      if (!shell || !canvas) return;
+      if (state.compatCanvasMode) {
+        shell.classList.add('compat-mode');
+        canvas.classList.remove('hidden');
+      } else {
+        shell.classList.remove('compat-mode');
+        canvas.classList.add('hidden');
+        stopCompatCanvasLoop();
+      }
+    }
+
+    function startCompatCanvasLoop() {
+      stopCompatCanvasLoop();
+      if (!state.compatCanvasMode) return;
+      const video = document.getElementById('native-video');
+      const canvas = document.getElementById('compat-video-canvas');
+      if (!video || !canvas) return;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return;
+
+      const loopToken = state.compatLoopToken;
+      let taintNotified = false;
+
+      const drawFrame = () => {
+        if (!state.compatCanvasMode || loopToken !== state.compatLoopToken) return;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const targetW = Math.max(1, Math.round((rect.width || 1280) * dpr));
+        const targetH = Math.max(1, Math.round((rect.height || 720) * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, targetW, targetH);
+
+        const vw = video.videoWidth || 0;
+        const vh = video.videoHeight || 0;
+        if (video.readyState >= 2 && vw > 0 && vh > 0) {
+          const scale = Math.min(targetW / vw, targetH / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          const dx = (targetW - dw) * 0.5;
+          const dy = (targetH - dh) * 0.5;
+          try {
+            ctx.drawImage(video, dx, dy, dw, dh);
+          } catch {
+            if (!taintNotified) {
+              taintNotified = true;
+              state.compatCanvasMode = false;
+              try { localStorage.removeItem(CONFIG.cacheKeys.compatCanvasMode); } catch {}
+              applyCompatCanvasModeUI();
+              showToast('Este servidor externo no permite renderizar en modo Canvas; usando vídeo nativo.');
+              return;
+            }
+          }
+        }
+
+        if (typeof video.requestVideoFrameCallback === 'function') {
+          state.compatLoopType = 'rvfc';
+          state.compatLoopHandle = video.requestVideoFrameCallback(() => drawFrame());
+        } else {
+          state.compatLoopType = 'raf';
+          state.compatLoopHandle = requestAnimationFrame(drawFrame);
+        }
+      };
+
+      drawFrame();
+    }
+
+    function toggleCompatCanvasMode() {
+      state.compatCanvasMode = !state.compatCanvasMode;
+      try {
+        if (state.compatCanvasMode) localStorage.setItem(CONFIG.cacheKeys.compatCanvasMode, '1');
+        else localStorage.removeItem(CONFIG.cacheKeys.compatCanvasMode);
+      } catch {}
+      applyCompatCanvasModeUI();
+      if (state.compatCanvasMode) {
+        startCompatCanvasLoop();
+        showToast('Modo pantalla blanca activado (Canvas): ideal para Chromebooks con fallo de vídeo.');
+      } else {
+        showToast('Modo pantalla blanca desactivado (reproductor nativo).');
+      }
+      renderOwnerDiagnosticsPanel();
     }
 
     function destroyHls() {
       clearVideoWatchdog();
+      stopCompatCanvasLoop();
       if (state.hlsInstance) {
         state.hlsInstance.destroy();
         state.hlsInstance = null;
@@ -7449,6 +7604,14 @@
                 : (CONFIG.proxyUrl ? buildProxyUrl(streamUrl) : streamUrl)))
         : streamUrl;
 
+      // Enable CORS-safe pixel readback ONLY for our CORS-enabled proxy so Canvas compatibility mode works cleanly
+      if (effectiveUrl.startsWith('/api/') || (CONFIG.proxyUrl && effectiveUrl.startsWith(CONFIG.proxyUrl))) {
+        video.crossOrigin = 'anonymous';
+      } else {
+        video.removeAttribute('crossorigin');
+      }
+      applyCompatCanvasModeUI();
+
       const isHlsStream = explicitKind === 'hls' || isHlsUrl(streamUrl) || isHlsUrl(effectiveUrl);
       if (isHlsStream) {
         try {
@@ -7479,12 +7642,17 @@
         clearTimeout(state.overlayTimer);
         overlay.classList.add('hidden');
         applyInitialVideoTime(video);
+        if (state.compatCanvasMode) startCompatCanvasLoop();
         updateEpisodeSummaryBar();
         updatePlayerProgressUI();
         renderOwnerDiagnosticsPanel();
         showPlayerControls(true);
         if (state.pendingSubtitle) {
           attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
+        }
+        const activeSrc = getActiveSourceObj();
+        if (activeSrc?.codecHint === 'av1' && !state.sources.some(s => s.codecHint === 'h264')) {
+          showToast('Aviso: este episodio solo está en AV1 en las fuentes actuales (si no se ve imagen, prueba otro título o desactiva aceleración por hardware).');
         }
         scheduleVideoWatchdog(video, 'init', playToken, failOverToNextSource);
       };
@@ -7774,14 +7942,20 @@
         }
 
         // Regla estricta: auto-activar ES o AR según selector del header SOLO con audio japonés
+        // Nunca elegir automáticamente Francés u otro idioma aleatorio si falta ES/AR
         const isJapaneseAudio = state.selectedAudio === 'jp-sub' || state.selectedAudio === 'auto';
         if (isJapaneseAudio && !state.manualSubtitleChoice) {
           const preferLang = state.langMode === 'AR' ? 'ar' : 'es';
           const autoTrack = preferLang === 'ar'
-            ? (tracks.find(t => t.srclang === 'ar') || tracks.find(t => t.srclang === 'es' || t.srclang === 'es-419') || tracks[0])
-            : (tracks.find(t => t.srclang === 'es') || tracks.find(t => t.srclang === 'es-419') || tracks[0]);
+            ? (tracks.find(t => t.srclang === 'ar') || tracks.find(t => t.srclang === 'es' || t.srclang === 'es-419') || null)
+            : (tracks.find(t => t.srclang === 'es') || tracks.find(t => t.srclang === 'es-419') || null);
           if (autoTrack && state.activeSubtitleId !== autoTrack.id) {
             await activateRemoteSubtitle(autoTrack.vttUrl || autoTrack.rawUrl, autoTrack.label, autoTrack.srclang || preferLang, autoTrack.id, true);
+          } else if (!autoTrack) {
+            disableSubtitles(true);
+            if (!silent) {
+              showToast(`Sin subtítulos en ${preferLang === 'ar' ? 'árabe' : 'español'} disponibles; puedes elegir otro idioma en Ajustes.`);
+            }
           }
         }
         if (state.settingsOpen) renderPlayerSettingsPopover();
@@ -7836,6 +8010,7 @@
       state.watchdogActiveToken += 1;
       clearTimeout(state.overlayTimer);
       destroyHls();
+      stopCompatCanvasLoop();
       syncHtmlSubtitleCue(0);
       document.getElementById('player-sub-overlay')?.classList.add('hidden');
       const video = document.getElementById('native-video');
