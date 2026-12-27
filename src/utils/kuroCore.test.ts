@@ -547,6 +547,7 @@ import {
   parseAnime4UpS2Stream,
   parseAnime4UpS2ArabicVtts,
   matchAnime4UpEpisodeLink,
+  matchAnime4UpEpisodeFromHtml,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -747,5 +748,28 @@ test('matchAnime4UpEpisodeLink matches exact Arabic/Latin episode numbers withou
   assert.equal(matchAnime4UpEpisodeLink(links, 13), links[2]);
   assert.equal(matchAnime4UpEpisodeLink(links, 17), links[0]);
   assert.equal(matchAnime4UpEpisodeLink(links, 70), '');
+});
+
+test('matchAnime4UpEpisodeFromHtml resolves random-slug Anime4Up links by visible Arabic text', () => {
+  const html = `
+    <a href="https://animee4up.com/episode/death-note-الحلقة-or2k8/">مشاهدة وتحميل الآن</a>
+    <a href="https://animee4up.com/episode/death-note-الحلقة-nniva/"><span>الحلقة 4</span></a>
+    <a href="https://animee4up.com/episode/death-note-الحلقة-yae6z/"><span>الحلقة 3</span></a>
+    <a href="https://animee4up.com/episode/death-note-الحلقة-yived/"><span>الحلقة 2</span></a>
+    <a href="https://animee4up.com/episode/death-note-الحلقة-or2k8/"><span>الحلقة 1</span></a>
+  `;
+  assert.equal(
+    matchAnime4UpEpisodeFromHtml(html, 1),
+    'https://animee4up.com/episode/death-note-الحلقة-or2k8/'
+  );
+  assert.equal(
+    matchAnime4UpEpisodeFromHtml(html, 2),
+    'https://animee4up.com/episode/death-note-الحلقة-yived/'
+  );
+  assert.equal(
+    matchAnime4UpEpisodeFromHtml(html, 4),
+    'https://animee4up.com/episode/death-note-الحلقة-nniva/'
+  );
+  assert.equal(matchAnime4UpEpisodeFromHtml(html, 12), '');
 });
 
