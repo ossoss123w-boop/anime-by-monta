@@ -544,6 +544,8 @@ import {
   shiftVttContent,
   decryptMegaPlayEnc,
   signMegaPlayCdnUrl,
+  parseAnime4UpS2Stream,
+  parseAnime4UpS2ArabicVtts,
 } from '../shared/streamEngine';
 
 test('subtitle cue parser extracts ES accents/ñ and detects Arabic RTL cues cleanly with offset', () => {
@@ -709,4 +711,27 @@ test('signMegaPlayCdnUrl signs master.m3u8 URLs with t=sub and HMAC-SHA256 token
   assert.equal(await decryptMegaPlayEnc('not-valid-b64'), null);
 });
 
+test('parseAnime4UpS2Stream and parseAnime4UpS2ArabicVtts extract clean HLS URL and prioritize arabic-synced VTT', () => {
+  const html = `
+    <script>
+      const src = "https://cdn2.fbpue2d.shop/?token=abc_123.def-456";
+      const subs = [
+        "https://animee4up.com/wp-content/uploads/vnx-subtitle/ep1.vtt?v=1",
+        "https://animee4up.com/wp-content/uploads/2026/09/episode-1-arabic-synced.vtt?vnx_uploaded_subtitle=99",
+        "https://animee4up.com/wp-content/uploads/2026/09/episode-1-arabic-synced.vtt?vnx_uploaded_subtitle=99"
+      ];
+    </script>
+  `;
+  assert.equal(parseAnime4UpS2Stream(html), 'https://cdn2.fbpue2d.shop/?token=abc_123.def-456');
+  const vtts = parseAnime4UpS2ArabicVtts(html);
+  assert.equal(vtts.length, 2);
+  assert.equal(vtts[0].srclang, 'ar');
+  assert.equal(vtts[0].label, 'Árabe');
+  assert.ok(vtts[0].url.includes('arabic-synced.vtt'));
+  assert.equal(vtts[1].label, 'Árabe #2');
+  assert.ok(vtts[1].url.includes('vnx-subtitle/ep1.vtt'));
 
+  // Rejects unsafe/missing URLs cleanly
+  assert.equal(parseAnime4UpS2Stream('<script>const src = "javascript:alert(1)";</script>'), '');
+  assert.deepEqual(parseAnime4UpS2ArabicVtts('<div>no subtitles</div>'), []);
+});
