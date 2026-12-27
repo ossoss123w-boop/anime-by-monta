@@ -363,8 +363,18 @@ function buildMediaProxyPath(targetUrl: string, referer = ''): string {
   return `/api/proxy/media?${params.toString()}`;
 }
 
-function isDirectMediaUrl(url: string): boolean {
-  return /\.(mp4|m3u8|webm)(\?|#|$)/i.test(url);
+function isDirectMediaUrl(rawUrl: string): boolean {
+  const safe = isSafeExternalUrl(rawUrl);
+  if (!safe) return false;
+  try {
+    const parsed = new URL(safe);
+    const pathname = parsed.pathname.toLowerCase();
+    if (/\.(mp4|m3u8|webm|mkv)$/i.test(pathname)) return true;
+    if (/\.m3u8(\?|$)/i.test(parsed.pathname + parsed.search)) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function inferQuality(labelOrUrl: string): '1080p' | '720p' | '480p' | 'Auto' {
@@ -377,9 +387,13 @@ function inferQuality(labelOrUrl: string): '1080p' | '720p' | '480p' | 'Auto' {
 }
 
 function isBlockedEmbedHost(url: string): boolean {
-  return /zilla-networks\.com|hqq\.tv|waaw\.|netu\.|embedgram|doubleclick|googlesyndication|adsterra/i.test(
+  return /zilla-networks\.com|hqq\.tv|waaw\.|netu\.|embedgram|doubleclick|googlesyndication|adsterra|mega\.nz|1fichier\.com|mediafire\.com|rapidgator|mixdrop\.|streamtape\.|upstream\.to/i.test(
     url
   );
+}
+
+function isNonPlayableFileHost(url: string): boolean {
+  return /mega\.nz|1fichier\.com|mediafire\.com|pixeldrain\.com\/u\/|buzzheavier/i.test(url);
 }
 
 async function extractDirectStreamsFromEmbed(
@@ -407,7 +421,7 @@ async function extractDirectStreamsFromEmbed(
     ];
   }
 
-  if (isBlockedEmbedHost(safeUrl)) {
+  if (isBlockedEmbedHost(safeUrl) || isNonPlayableFileHost(safeUrl)) {
     return [];
   }
 
@@ -430,9 +444,10 @@ async function extractDirectStreamsFromEmbed(
     if (clean.startsWith('//')) clean = `https:${clean}`;
     const valid = isSafeExternalUrl(clean);
     if (!valid || seen.has(valid)) return;
-    if (/\.jpg|\.png|\.gif|\.webp|\.vtt|\.srt|favicon/i.test(valid)) return;
+    if (/\.jpg|\.jpeg|\.png|\.gif|\.webp|\.svg|\.vtt|\.srt|\.html|\.js|\.css|favicon|blank\.mp4/i.test(valid)) return;
+    if (!isDirectMediaUrl(valid)) return;
     seen.add(valid);
-    const kind = /\.m3u8(\?|#|$)/i.test(valid) ? 'hls' : 'mp4';
+    const kind = /\.m3u8(\?|#|$)/i.test(new URL(valid).pathname + new URL(valid).search) ? 'hls' : 'mp4';
     const ref = refOverride || safeUrl;
     results.push({
       id: `ext-${results.length}-${Buffer.from(valid).toString('base64url').slice(0, 12)}`,
@@ -475,7 +490,7 @@ async function extractDirectStreamsFromEmbed(
     }
   }
 
-  // 2) BKVideo <source src="...mp4" label="1080p">
+  // 2) BKVideo / HTML5 <source src="...mp4" label="1080p">
   const sourceTagRe = /<source\b([^>]+)>/gi;
   let sm: RegExpExecArray | null;
   while ((sm = sourceTagRe.exec(searchCorpus)) !== null) {
@@ -486,14 +501,15 @@ async function extractDirectStreamsFromEmbed(
     pushStream(srcM[1], lblM?.[1] || '', safeUrl);
   }
 
-  // 3) Sendvid / MP4Upload / YourUpload / JWPlayer / Voe direct variables
+  // 3) Sendvid / MP4Upload / YourUpload / JWPlayer / Voe direct variables (strict path match)
   const explicitPatterns: RegExp[] = [
     /video_source\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
-    /player\.src\(\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']\s*\)/gi,
-    /src:\s*["'](https?:\/\/[^"']+\.(?:mp4|m3u8)[^"']*)["']/gi,
-    /["']?(?:file|hls|mp4|url|source)["']?\s*:\s*["'](https?:\/\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/gi,
+    /player\.src\(\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']\s*\)/gi,
+    /player\.src\(\s*\{\s*[^}]*?\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+    /\bsrc\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:mp4|m3u8)[^"']*)["']/gi,
+    /["']?(?:file|hls|mp4|url|source)["']?\s*:\s*["'](https?:\/\/[^"']+\/[^"']*\.(?:m3u8|mp4)[^"']*)["']/gi,
     /sources\s*\[\s*['"]hls['"]\s*\]\s*=\s*["'](https?:\/\/[^"']+)["']/gi,
-    /<meta[^>]+property=["']og:video["'][^>]+content=["'](https?:\/\/[^"']+)["']/gi,
+    /<meta[^>]+property=["']og:video(?::url)?["'][^>]+content=["'](https?:\/\/[^"']+)["']/gi,
   ];
   for (const re of explicitPatterns) {
     let m: RegExpExecArray | null;
@@ -515,9 +531,9 @@ async function extractDirectStreamsFromEmbed(
     }
   }
 
-  // 5) Fallback generic direct .m3u8 / .mp4 sweep inside decoded corpus
+  // 5) Fallback generic direct .m3u8 / .mp4 sweep requiring slash path so hostnames like mp4upload.com never match
   if (!results.length) {
-    const genericRe = /(https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?)/gi;
+    const genericRe = /(https?:\/\/[^/\s"'<>\\]+\/[^\s"'<>\\]*?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?)/gi;
     let gm: RegExpExecArray | null;
     while ((gm = genericRe.exec(searchCorpus)) !== null) {
       pushStream(gm[1], '', safeUrl);
@@ -925,6 +941,43 @@ async function resolveEpisodeForAllTracks(params: {
           }
         }
 
+        // Shahiid-Anime backup for Arabic tracks when OkAnime/Blkom are blocked
+        if (!okSrvs.length && !blkSrvs.length && cleanTitle) {
+          try {
+            const shHtml = await fetchTextUpstream(
+              `${UPSTREAM.hd3}/?s=${encodeURIComponent(cleanTitle)}`,
+              {},
+              5000
+            ).catch(() => '');
+            const shMatches: SearchMatchEntry[] = [];
+            const cardRe = /<a[^>]+href="(https:\/\/shahiid-anime\.net\/(?:series|seasons|episodes)\/[^"#?]+)"[^>]*title="([^"]+)"/gi;
+            let cm: RegExpExecArray | null;
+            while ((cm = cardRe.exec(shHtml)) !== null) {
+              shMatches.push({ slug: cm[1].split('/').filter(Boolean).pop() || '', title: decodeHtmlEntities(cm[2]), url: cm[1] });
+            }
+            const bestSh = pickBestTitleMatch(shMatches, cleanTitle);
+            if (bestSh?.url) {
+              const sHtml = await fetchTextUpstream(bestSh.url, {}, 5000).catch(() => '');
+              const epLinkRe = new RegExp(`href="(https:\\/\\/shahiid-anime\\.net\\/episodes\\/[^"#?]*?-${epNum}(?:\\/|["'#?]))`, 'i');
+              const epLink = sHtml.match(epLinkRe)?.[1]?.replace(/["'#?]$/, '') || '';
+              if (epLink) {
+                const epHtml = await fetchTextUpstream(epLink, {}, 5000).catch(() => '');
+                const shId = (epHtml.match(/data-post=["'](\d+)["']/i) || [])[1];
+                const iframes = [...epHtml.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)].map(x => x[1]);
+                for (const u of iframes) addCand('Shahiid', u, 'ar');
+                if (!iframes.length && shId) {
+                  // check embedded server URLs in scripts
+                  const urlRe = /(https?:\/\/(?:www\.)?(?:ok\.ru|sendvid\.com|mp4upload\.com|vidhide|streamwish|bkvideo)[^\s"'<>]+)/gi;
+                  let um: RegExpExecArray | null;
+                  while ((um = urlRe.exec(epHtml)) !== null) addCand('Shahiid', um[1], 'ar');
+                }
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         for (const s of [...okSrvs, ...blkSrvs]) addCand(s.name, s.url, 'ar');
       } catch {
         // ignore
@@ -938,24 +991,24 @@ async function resolveEpisodeForAllTracks(params: {
       const s = `${u} ${name}`.toLowerCase();
       if (/\.(mp4|m3u8)(\?|#|$)/i.test(s)) return 120;
       if (s.includes('bkvideo')) return 110;
-      if (s.includes('sendvid')) return 105;
+      if (s.includes('sendvid')) return 108;
+      if (s.includes('mp4upload')) return 105;
+      if (s.includes('yourupload')) return 102;
       if (s.includes('ok.ru')) return 100;
-      if (s.includes('mp4upload')) return 95;
-      if (s.includes('voe.')) return 90;
-      if (s.includes('yourupload')) return 85;
-      if (s.includes('filemoon') || s.includes('streamwish') || s.includes('byse')) return 80;
-      if (s.includes('uqload') || s.includes('goodstream')) return 70;
+      if (s.includes('vidhide') || s.includes('streamwish') || s.includes('filemoon')) return 92;
+      if (s.includes('uqload') || s.includes('goodstream')) return 75;
       return 40;
     };
 
     candidates.sort((a, b) => extractScore(b.url, b.name) - extractScore(a.url, a.name));
 
-    // Extract direct streams concurrently (cap top 18 candidates so resolution stays fast)
-    const topCandidates = candidates.slice(0, 18);
+    // Extract direct streams concurrently (cap top 20 candidates so resolution stays fast)
+    const topCandidates = candidates.slice(0, 20);
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
         const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
         if (direct.length) return direct;
+        if (isNonPlayableFileHost(c.url) || isBlockedEmbedHost(c.url)) return [];
         // Last resort fallback entry (flagged isDirect: false) only if nothing direct extracted for that audio
         return [
           {
@@ -986,7 +1039,7 @@ async function resolveEpisodeForAllTracks(params: {
       const qa = qRank[a.quality] || 0;
       const qb = qRank[b.quality] || 0;
       if (qa !== qb) return qb - qa;
-      if (a.kind !== b.kind) return a.kind === 'mp4' ? -1 : 1;
+      if (a.kind !== b.kind) return a.kind === 'hls' ? -1 : 1;
       return 0;
     });
 
@@ -1448,6 +1501,16 @@ async function startServer() {
         const v = upstream.headers.get(h);
         if (v) res.setHeader(h, v);
       }
+      const rawCt = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!rawCt || rawCt.includes('octet-stream')) {
+        if (/\.mp4(\?|#|$)/i.test(targetUrl)) {
+          res.setHeader('Content-Type', 'video/mp4');
+        } else if (/\.webm(\?|#|$)/i.test(targetUrl)) {
+          res.setHeader('Content-Type', 'video/webm');
+        } else if (/\.ts(\?|#|$)/i.test(targetUrl)) {
+          res.setHeader('Content-Type', 'video/mp2t');
+        }
+      }
       if (!upstream.headers.get('accept-ranges')) {
         res.setHeader('Accept-Ranges', 'bytes');
       }
@@ -1475,25 +1538,84 @@ async function startServer() {
   });
 
   /* -------------------------------------------------------------------------
-     SUBTITULOS AUTOMÁTICOS (ARM + OPENSUBTITLES V3 + CONVERSOR WEBVTT LIMPIO)
+     SUBTITULOS AUTOMÁTICOS (ANILIST + ARM + OPENSUBTITLES V3 MULTI-IDIOMA)
      ------------------------------------------------------------------------- */
+  const SUB_LANG_CATALOG: Record<string, { srclang: string; name: string; priority: number }> = {
+    spa: { srclang: 'es', name: 'Español', priority: 1 },
+    lat: { srclang: 'es-419', name: 'Español Latino', priority: 2 },
+    ara: { srclang: 'ar', name: 'Árabe', priority: 3 },
+    eng: { srclang: 'en', name: 'Inglés', priority: 4 },
+    cat: { srclang: 'ca', name: 'Catalán', priority: 5 },
+    por: { srclang: 'pt', name: 'Portugués', priority: 6 },
+    pob: { srclang: 'pt-BR', name: 'Portugués (Brasil)', priority: 7 },
+    fre: { srclang: 'fr', name: 'Francés', priority: 8 },
+    fra: { srclang: 'fr', name: 'Francés', priority: 8 },
+    ita: { srclang: 'it', name: 'Italiano', priority: 9 },
+    ger: { srclang: 'de', name: 'Alemán', priority: 10 },
+    deu: { srclang: 'de', name: 'Alemán', priority: 10 },
+    jpn: { srclang: 'ja', name: 'Japonés', priority: 11 },
+    rus: { srclang: 'ru', name: 'Ruso', priority: 12 },
+    pol: { srclang: 'pl', name: 'Polaco', priority: 13 },
+    zho: { srclang: 'zh', name: 'Chino', priority: 14 },
+    chi: { srclang: 'zh', name: 'Chino', priority: 14 },
+    kor: { srclang: 'ko', name: 'Coreano', priority: 15 },
+    tur: { srclang: 'tr', name: 'Turco', priority: 16 },
+    ind: { srclang: 'id', name: 'Indonesio', priority: 17 },
+    vie: { srclang: 'vi', name: 'Vietnamita', priority: 18 },
+    nld: { srclang: 'nl', name: 'Neerlandés', priority: 19 },
+    dut: { srclang: 'nl', name: 'Neerlandés', priority: 19 },
+    swe: { srclang: 'sv', name: 'Sueco', priority: 20 },
+    srp: { srclang: 'sr', name: 'Serbio', priority: 21 },
+  };
+
   app.get('/api/subtitles', async (req: Request, res: Response) => {
     let malId = String(req.query.malId || '').trim();
     const title = String(req.query.title || '').trim();
     const season = Math.max(1, parseInt(String(req.query.season || '1'), 10) || 1);
     const ep = Math.max(1, parseInt(String(req.query.ep || '1'), 10) || 1);
 
-    const cacheKey = `subs:${malId}:${title.toLowerCase()}:${season}:${ep}`;
+    const cacheKey = `subs-v2:${malId}:${title.toLowerCase()}:${season}:${ep}`;
     const cached = getCached<unknown>(cacheKey);
     if (cached) return res.json(cached);
 
     try {
       if (!malId && title) {
-        const jikan = await fetchJsonUpstream<{ data?: Array<{ mal_id?: number }> }>(
-          `${UPSTREAM.jikan}/anime?q=${encodeURIComponent(title)}&limit=1`
-        ).catch(() => null);
-        if (jikan?.data?.[0]?.mal_id) {
-          malId = String(jikan.data[0].mal_id);
+        // 1) Fast AniList GraphQL lookup for MAL ID
+        try {
+          const alRes = await fetchWithTimeout(
+            UPSTREAM.meta,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'User-Agent': BROWSER_UA,
+              },
+              body: JSON.stringify({
+                query: 'query ($search: String) { Media(search: $search, type: ANIME) { idMal } }',
+                variables: { search: title },
+              }),
+            },
+            5000
+          );
+          if (alRes.ok) {
+            const alJson = (await alRes.json()) as { data?: { Media?: { idMal?: number } } };
+            if (alJson?.data?.Media?.idMal) {
+              malId = String(alJson.data.Media.idMal);
+            }
+          }
+        } catch {
+          // ignore AniList error
+        }
+
+        // 2) Jikan fallback if AniList had no match
+        if (!malId) {
+          const jikan = await fetchJsonUpstream<{ data?: Array<{ mal_id?: number }> }>(
+            `${UPSTREAM.jikan}/anime?q=${encodeURIComponent(title)}&limit=1`
+          ).catch(() => null);
+          if (jikan?.data?.[0]?.mal_id) {
+            malId = String(jikan.data[0].mal_id);
+          }
         }
       }
 
@@ -1509,35 +1631,53 @@ async function startServer() {
         return res.json({ success: true, tracks: [], reason: 'no_imdb' });
       }
 
-      const stremio = await fetchJsonUpstream<{
+      let stremio = await fetchJsonUpstream<{
         subtitles?: Array<{ lang?: string; url?: string; subtitleFileName?: string }>;
-      }>(`${UPSTREAM.subs}/subtitles/series/${encodeURIComponent(arm.imdb)}:${season}:${ep}.json`);
+      }>(`${UPSTREAM.subs}/subtitles/series/${encodeURIComponent(arm.imdb)}:${season}:${ep}.json`).catch(() => null);
 
-      const wantedLangs = new Set(['spa', 'ara', 'eng']);
-      const grouped: Record<string, Array<{ id: string; lang: string; srclang: string; label: string; vttUrl: string; rawUrl: string }>> = {
-        es: [],
-        ar: [],
-        en: [],
-      };
+      if ((!stremio?.subtitles || !stremio.subtitles.length) && season !== 1) {
+        stremio = await fetchJsonUpstream<{
+          subtitles?: Array<{ lang?: string; url?: string; subtitleFileName?: string }>;
+        }>(`${UPSTREAM.subs}/subtitles/series/${encodeURIComponent(arm.imdb)}:1:${ep}.json`).catch(() => null);
+      }
+
+      const countByLang = new Map<string, number>();
+      const tracks: Array<{
+        id: string;
+        lang: string;
+        srclang: string;
+        label: string;
+        vttUrl: string;
+        rawUrl: string;
+        priority: number;
+      }> = [];
 
       for (const s of stremio?.subtitles || []) {
-        if (!s?.url || !s.lang || !wantedLangs.has(s.lang)) continue;
-        const srclang = s.lang === 'spa' ? 'es' : s.lang === 'ara' ? 'ar' : 'en';
-        if (grouped[srclang].length >= 4) continue;
-        const idx = grouped[srclang].length + 1;
-        const baseName =
-          srclang === 'es' ? `Español #${idx}` : srclang === 'ar' ? `Árabe #${idx}` : `Inglés #${idx}`;
-        grouped[srclang].push({
-          id: `${srclang}-${idx}`,
-          lang: s.lang,
-          srclang,
-          label: baseName,
+        if (!s?.url || !s.lang) continue;
+        const langCode = String(s.lang).toLowerCase().trim();
+        const usedCount = countByLang.get(langCode) || 0;
+        if (usedCount >= 3) continue;
+        countByLang.set(langCode, usedCount + 1);
+
+        const info = SUB_LANG_CATALOG[langCode] || {
+          srclang: langCode.slice(0, 2),
+          name: langCode.toUpperCase(),
+          priority: 50,
+        };
+        const idx = usedCount + 1;
+        tracks.push({
+          id: `${langCode}-${idx}`,
+          lang: langCode,
+          srclang: info.srclang,
+          label: idx > 1 ? `${info.name} #${idx}` : info.name,
           rawUrl: s.url,
           vttUrl: `/api/subtitles/vtt?url=${encodeURIComponent(s.url)}`,
+          priority: info.priority,
         });
       }
 
-      const tracks = [...grouped.es, ...grouped.ar, ...grouped.en];
+      tracks.sort((a, b) => a.priority - b.priority || a.label.localeCompare(b.label));
+
       return res.json(setCached(cacheKey, { success: true, malId, imdb: arm.imdb, tracks }, 15 * 60 * 1000));
     } catch (err) {
       return res.json({

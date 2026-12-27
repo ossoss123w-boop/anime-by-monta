@@ -1074,18 +1074,30 @@
       transition: opacity 0.24s var(--ease-out), transform 0.24s var(--ease-out);
     }
 
+    .player-top-title {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #ffffff;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
     .player-top-badge {
       display: inline-flex;
       align-items: center;
       gap: 0.45rem;
-      background: rgba(12, 13, 19, 0.76);
+      background: rgba(12, 13, 19, 0.78);
       backdrop-filter: blur(10px);
-      border: 1px solid rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.14);
       border-radius: 99px;
-      padding: 0.25rem 0.7rem;
+      padding: 0.25rem 0.75rem;
       font-size: 0.72rem;
       font-weight: 700;
       color: #f3f4f6;
+      flex-shrink: 0;
     }
 
     .player-center-flash {
@@ -1108,7 +1120,8 @@
       transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
     }
 
-    .player-center-flash.show { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(1); }
+    .player-center-flash.show,
+    .player-center-flash.is-visible { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(1); }
 
     .player-controls {
       position: absolute;
@@ -1124,17 +1137,23 @@
       transition: opacity 0.26s var(--ease-out), transform 0.26s var(--ease-out);
     }
 
+    .player-shell:not(.is-controls-visible) .player-controls,
+    .player-shell:not(.is-controls-visible) .player-top-bar,
     .player-shell.controls-hidden .player-controls,
     .player-shell.controls-hidden .player-top-bar {
       opacity: 0;
       pointer-events: none;
     }
 
+    .player-shell:not(.is-controls-visible) .player-controls,
     .player-shell.controls-hidden .player-controls { transform: translate3d(0, 8px, 0); }
+    .player-shell:not(.is-controls-visible) .player-top-bar,
     .player-shell.controls-hidden .player-top-bar { transform: translate3d(0, -8px, 0); }
+    .player-shell:not(.is-controls-visible),
     .player-shell.controls-hidden { cursor: none; }
 
-    .player-scrubber {
+    .player-scrubber,
+    .player-scrubber-wrap {
       position: relative;
       height: 18px;
       display: flex;
@@ -1148,47 +1167,52 @@
       height: 4px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.22);
-      overflow: hidden;
+      overflow: visible;
       transition: height 0.14s var(--ease-out);
     }
 
-    .player-scrubber:hover .player-scrubber-track { height: 6px; }
+    .player-scrubber:hover .player-scrubber-track,
+    .player-scrubber-wrap:hover .player-scrubber-track { height: 6px; }
 
     .player-scrubber-buffered {
       position: absolute;
       inset: 0 auto 0 0;
       background: rgba(255, 255, 255, 0.35);
+      border-radius: 99px;
       width: 0%;
     }
 
     .player-scrubber-fill {
-      position: absolute;
-      inset: 0 auto 0 0;
+      position: relative;
+      height: 100%;
       background: var(--accent);
+      border-radius: 99px;
       width: 0%;
     }
 
     .player-scrubber-thumb {
       position: absolute;
       top: 50%;
-      left: 0%;
+      right: -7px;
       width: 14px;
       height: 14px;
       border-radius: 50%;
       background: var(--accent);
       border: 2px solid #ffffff;
       box-shadow: 0 2px 8px rgba(0,0,0,0.65);
-      transform: translate3d(-50%, -50%, 0) scale(0);
+      transform: translate3d(0, -50%, 0) scale(0);
       transition: transform 0.14s var(--ease-out);
       pointer-events: none;
     }
 
     .player-scrubber:hover .player-scrubber-thumb,
-    .player-scrubber.dragging .player-scrubber-thumb {
-      transform: translate3d(-50%, -50%, 0) scale(1);
+    .player-scrubber.dragging .player-scrubber-thumb,
+    .player-scrubber-wrap:hover .player-scrubber-thumb {
+      transform: translate3d(0, -50%, 0) scale(1);
     }
 
-    .player-scrubber-tooltip {
+    .player-scrubber-tooltip,
+    .player-scrub-tooltip {
       position: absolute;
       bottom: 22px;
       left: 0;
@@ -1206,7 +1230,8 @@
       transition: opacity 0.12s;
     }
 
-    .player-scrubber:hover .player-scrubber-tooltip { opacity: 1; }
+    .player-scrubber:hover .player-scrubber-tooltip,
+    .player-scrubber-wrap:hover .player-scrub-tooltip { opacity: 1; }
 
     .player-btn-row {
       display: flex;
@@ -1237,9 +1262,11 @@
 
     .p-ctrl-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
     .p-ctrl-btn.is-active { color: var(--accent); background: rgba(244, 117, 33, 0.15); }
+    .p-ctrl-pill { padding: 0 0.58rem; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); }
 
     .player-vol-wrap { display: inline-flex; align-items: center; gap: 0.25rem; }
-    .player-vol-slider {
+    .player-vol-slider,
+    #p-vol-slider {
       width: 0;
       opacity: 0;
       accent-color: var(--accent);
@@ -1247,9 +1274,12 @@
       transition: width 0.2s var(--ease-out), opacity 0.18s;
     }
     .player-vol-wrap:hover .player-vol-slider,
-    .player-vol-wrap:focus-within .player-vol-slider { width: 72px; opacity: 1; }
+    .player-vol-wrap:hover #p-vol-slider,
+    .player-vol-wrap:focus-within .player-vol-slider,
+    .player-vol-wrap:focus-within #p-vol-slider { width: 72px; opacity: 1; }
 
-    .player-time-readout {
+    .player-time-readout,
+    .player-time {
       font-family: var(--font-mono);
       font-size: 0.78rem;
       font-weight: 600;
@@ -1290,21 +1320,29 @@
       font-weight: 700;
     }
 
-    .pset-back-btn {
+    .pset-back-btn,
+    .pset-head-back {
+      width: 100%;
       background: none;
       border: none;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
       color: #ffffff;
       display: inline-flex;
       align-items: center;
-      gap: 0.35rem;
+      gap: 0.45rem;
+      padding: 0.42rem 0.55rem 0.58rem;
+      margin-bottom: 0.15rem;
       font-size: 0.84rem;
       font-weight: 700;
       cursor: pointer;
+      text-align: left;
     }
 
-    .pset-back-btn:hover { color: var(--accent); }
+    .pset-back-btn:hover,
+    .pset-head-back:hover { color: var(--accent); }
 
-    .pset-row {
+    .pset-row,
+    .pset-item {
       width: 100%;
       background: transparent;
       border: none;
@@ -1322,20 +1360,26 @@
       transition: background 0.15s;
     }
 
-    .pset-row:hover { background: rgba(255,255,255,0.08); }
-    .pset-row.selected { background: rgba(244, 117, 33, 0.16); color: var(--accent); }
-    .pset-val { font-size: 0.78rem; color: var(--text-secondary); font-weight: 600; }
-    .pset-row.selected .pset-val { color: var(--accent); }
+    .pset-row:hover:not(:disabled),
+    .pset-item:hover:not(:disabled) { background: rgba(255,255,255,0.08); }
+    .pset-item:disabled { opacity: 0.42; cursor: not-allowed; }
+    .pset-row.selected,
+    .pset-item.is-selected { background: rgba(244, 117, 33, 0.16); color: var(--accent); }
+    .pset-val { font-size: 0.76rem; color: var(--text-secondary); font-weight: 600; flex-shrink: 0; }
+    .pset-row.selected .pset-val,
+    .pset-item.is-selected .pset-val { color: var(--accent); }
 
-    .pset-sync-box {
+    .pset-sync-box,
+    .pset-sync-row {
       background: rgba(255,255,255,0.04);
       border: 1px solid rgba(255,255,255,0.08);
       border-radius: 10px;
       padding: 0.55rem;
       margin-top: 0.25rem;
       display: flex;
-      flex-direction: column;
-      gap: 0.45rem;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
     }
 
     .pset-sync-btns { display: flex; flex-wrap: wrap; gap: 0.3rem; }
@@ -6244,18 +6288,26 @@
           ? state.availableAudios
           : [
               { id: 'jp-sub', label: 'Japonés (Original)', available: true },
-              { id: 'es-lat', label: 'Español Latino', available: true },
-              { id: 'es-cast', label: 'Castellano', available: true },
-              { id: 'ar', label: 'Árabe', available: true }
+              { id: 'es-lat', label: 'Español Latino', available: false },
+              { id: 'es-cast', label: 'Castellano', available: false },
+              { id: 'ar', label: 'Árabe', available: false }
             ];
         audioChoices.forEach(a => {
           const btn = document.createElement('button');
           btn.type = 'button';
           const active = state.selectedAudio === a.id;
+          const canPlay = a.available !== false;
           btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-          const badge = a.available === false ? 'Buscar' : (a.directCount ? 'HD' : '');
+          btn.disabled = !canPlay && !active;
+          const badge = !canPlay
+            ? 'No disponible'
+            : a.directCount
+              ? 'Directo HD'
+              : 'Disponible';
           btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(a.label || getAudioLabel(a.id))}</span><span class="pset-val">${escapeHtml(badge)}</span>`;
-          btn.onclick = () => switchAudioTrack(a.id);
+          if (canPlay) {
+            btn.onclick = () => switchAudioTrack(a.id);
+          }
           pop.appendChild(btn);
         });
         return;
@@ -6287,23 +6339,39 @@
           return;
         }
 
-        const seenQ = new Set();
-        const opts = [];
-        state.sources.forEach(s => {
-          const q = s.quality || 'Auto';
-          if (!seenQ.has(q)) {
-            seenQ.add(q);
-            opts.push(q);
-          }
-        });
-        if (!opts.length) opts.push('Auto');
-        opts.forEach(q => {
-          const active = String(getCurrentQualityLabel()).toLowerCase() === String(q).toLowerCase();
+        const directSources = state.sources.filter(s => s.isDirect);
+        const list = directSources.length ? directSources : state.sources;
+        if (!list.length) {
+          const emptyBtn = document.createElement('button');
+          emptyBtn.type = 'button';
+          emptyBtn.className = 'pset-item is-selected';
+          emptyBtn.innerHTML = `<span>✓ Auto</span><span class="pset-val">HTML5</span>`;
+          pop.appendChild(emptyBtn);
+          return;
+        }
+
+        list.forEach((srcItem, idx) => {
+          const realIdx = state.sources.indexOf(srcItem);
+          const active = realIdx === state.activeSourceIdx;
+          const qLabel = srcItem.quality || 'Auto';
+          const kindBadge = srcItem.kind === 'hls' ? 'HLS' : 'MP4';
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-          btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(q)}</span><span class="pset-val">HTML5</span>`;
-          btn.onclick = () => switchQualityOption(q, null);
+          btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(qLabel)} · ${escapeHtml(srcItem.provider || `Fuente ${idx + 1}`)}</span><span class="pset-val">${escapeHtml(kindBadge)}</span>`;
+          btn.onclick = () => {
+            const video = document.getElementById('native-video');
+            if (video && !video.classList.contains('hidden') && video.currentTime > 1) {
+              state.pendingResumeSeconds = Math.floor(video.currentTime);
+            }
+            state.selectedQuality = qLabel;
+            state.activeServerGroup = 'ES';
+            state.activeSourceIdx = realIdx >= 0 ? realIdx : 0;
+            renderServersBar();
+            playActiveSource();
+            closePlayerSettings();
+            showToast(`Calidad: ${qLabel}`);
+          };
           pop.appendChild(btn);
         });
         return;
@@ -6340,7 +6408,7 @@
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = `pset-item ${active ? 'is-selected' : ''}`;
-            btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(tr.label)}</span><span class="pset-val">${escapeHtml((tr.srclang || 'es').toUpperCase())}</span>`;
+            btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(tr.label)}</span><span class="pset-val">${escapeHtml((tr.srclang || tr.lang || 'es').toUpperCase())}</span>`;
             btn.onclick = () => {
               activateRemoteSubtitle(tr.vttUrl || tr.rawUrl, tr.label, tr.srclang || 'es', tr.id);
               closePlayerSettings();
@@ -6351,14 +6419,14 @@
           const fetchBtn = document.createElement('button');
           fetchBtn.type = 'button';
           fetchBtn.className = 'pset-item';
-          fetchBtn.innerHTML = `<span>Buscar subtítulos automáticos</span><span class="pset-val">ES/AR</span>`;
+          fetchBtn.innerHTML = `<span>Buscar subtítulos disponibles</span><span class="pset-val">Multi-idioma</span>`;
           fetchBtn.onclick = () => searchOpenSubtitles(false);
           pop.appendChild(fetchBtn);
         }
 
         const syncBox = document.createElement('div');
         syncBox.className = 'pset-sync-row';
-        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);">Desfase de tiempo:</span>`;
+        syncBox.innerHTML = `<span style="font-size:0.74rem;color:var(--text-secondary);width:100%;">Sincronización de subtítulos:</span>`;
         [-2, -0.5, 0, 0.5, 2].forEach(sec => {
           const chip = document.createElement('button');
           chip.type = 'button';
@@ -6680,71 +6748,72 @@
         } catch {}
       }
 
+      const markNativeReady = () => {
+        clearTimeout(state.overlayTimer);
+        overlay.classList.add('hidden');
+        applyInitialVideoTime(video);
+        updateEpisodeSummaryBar();
+        updatePlayerProgressUI();
+        showPlayerControls(true);
+        if (state.pendingSubtitle) {
+          attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
+        }
+      };
+
+      const failOverToNextSource = (errMsg) => {
+        clearTimeout(state.overlayTimer);
+        if (!triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/')) {
+          playInNativeVideo(streamUrl, true);
+          return;
+        }
+        if (state.sources.length > 1 && state.activeSourceIdx + 1 < state.sources.length) {
+          state.activeSourceIdx += 1;
+          renderServersBar();
+          playActiveSource();
+          return;
+        }
+        overlay.classList.remove('hidden');
+        document.getElementById('overlay-spinner')?.classList.add('hidden');
+        document.getElementById('overlay-msg').textContent = errMsg || 'No se pudo cargar este stream directamente.';
+      };
+
       if (isHlsStream && typeof Hls !== 'undefined' && Hls.isSupported()) {
         const hls = new Hls({ enableWorker: true });
         state.hlsInstance = hls;
         hls.loadSource(effectiveUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          overlay.classList.add('hidden');
-          applyInitialVideoTime(video);
-          updateEpisodeSummaryBar();
-          updatePlayerProgressUI();
-          showPlayerControls(true);
+          markNativeReady();
           if (!state.roomId || state.roomPlaying) {
             video.play().catch(() => {});
           }
         });
         hls.on(Hls.Events.LEVEL_SWITCHED, () => updateEpisodeSummaryBar());
         hls.on(Hls.Events.ERROR, (_, data) => {
-          if (data.fatal && !triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/')) {
-            playInNativeVideo(streamUrl, true);
-          } else if (data.fatal) {
-            overlay.classList.add('hidden');
-            const hasMore = state.sources.length > 1;
-            if (hasMore && state.activeSourceIdx + 1 < state.sources.length) {
-              cycleNextServer();
-            } else {
-              showToast('No se pudo reproducir el stream HLS directamente');
-            }
+          if (data.fatal) {
+            failOverToNextSource('No se pudo reproducir el stream HLS directamente.');
           }
         });
       } else {
         video.src = effectiveUrl;
-        video.onloadedmetadata = () => {
-          overlay.classList.add('hidden');
-          applyInitialVideoTime(video);
-          updatePlayerProgressUI();
-          showPlayerControls(true);
-          if (state.pendingSubtitle) {
-            attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
-          }
-        };
-        video.onerror = () => {
-          if (!triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/')) {
-            playInNativeVideo(streamUrl, true);
-          } else {
-            overlay.classList.add('hidden');
-            if (state.sources.length > 1 && state.activeSourceIdx + 1 < state.sources.length) {
-              cycleNextServer();
-            } else {
-              showToast('No se pudo cargar este stream en HTML5');
-            }
-          }
-        };
+        video.onloadeddata = () => markNativeReady();
+        video.onerror = () => failOverToNextSource('No se pudo cargar este stream en HTML5.');
         if (!state.roomId || state.roomPlaying) {
-          video.play().catch(() => { overlay.classList.add('hidden'); });
+          video.play().catch(() => {
+            if (video.readyState >= 2) overlay.classList.add('hidden');
+          });
         }
       }
 
-      if (state.pendingSubtitle) {
-        attachVttToVideo(state.pendingSubtitle.rawVtt || state.pendingSubtitle.vtt, state.pendingSubtitle.label, state.pendingSubtitle.lang, true);
-      }
       clearTimeout(state.overlayTimer);
       state.overlayTimer = setTimeout(() => {
-        overlay.classList.add('hidden');
-        showPlayerControls(true);
-      }, 2200);
+        if (video.readyState < 2 && !video.classList.contains('hidden')) {
+          failOverToNextSource('Tiempo de espera agotado al conectar con el stream.');
+        } else {
+          overlay.classList.add('hidden');
+          showPlayerControls(true);
+        }
+      }, 11000);
     }
 
     function loadManualStreamUrl() {
