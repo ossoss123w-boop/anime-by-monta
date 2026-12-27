@@ -1619,59 +1619,36 @@ export async function resolveEpisodeForAllTracks(params: {
 
     // 0B) Clean Japanese Original Stream (MegaPlay — zero burned-in hardsubs + exact frame-synced ES/LA/EN/PT/AR VTT!)
     let megaPlayTrack: ResolvedTrack | null = null;
-    let megaPlaySubs: EmbeddedSubtitleTrack[] = [];
-    let megaPlayIntro: ResolvedTrack['intro'] = undefined;
-    let megaPlayOutro: ResolvedTrack['outro'] = undefined;
     const megaPlayTask = (async () => {
       const t0 = Date.now();
       const mp = await resolveMegaPlayData(ctx.malId, ctx.anilistId, epNum);
       if (mp?.signedM3u8Url) {
-        megaPlaySubs = mp.subtitles || [];
-        megaPlayIntro = mp.intro ?? undefined;
-        megaPlayOutro = mp.outro ?? undefined;
-        let mpPlayable = true;
-        try {
-          const chk = await fetchWithTimeout(
-            mp.signedM3u8Url,
-            { headers: { 'User-Agent': BROWSER_UA, Referer: 'https://megaplay.buzz/' } },
-            2000
-          );
-          mpPlayable = chk.ok;
-          chk.body?.cancel?.().catch(() => {});
-        } catch {
-          mpPlayable = false;
-        }
-        if (mpPlayable) {
-          megaPlayTrack = {
-            id: `megaplay-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
-            audio: 'jp-sub',
-            provider: 'Original JP (Clean)',
-            quality: '1080p',
-            kind: 'hls',
-            codecHint: 'h264',
-            streamUrl: mp.signedM3u8Url,
-            rawUrl: mp.signedM3u8Url,
-            referer: 'https://megaplay.buzz/',
-            isDirect: true,
-            cleanRaw: true,
-            embeddedSubtitles: mp.subtitles,
-            intro: mp.intro,
-            outro: mp.outro,
-          };
-        }
+        megaPlayTrack = {
+          id: `megaplay-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
+          audio: 'jp-sub',
+          provider: 'Original JP (Clean)',
+          quality: '1080p',
+          kind: 'hls',
+          codecHint: 'h264',
+          streamUrl: mp.signedM3u8Url,
+          rawUrl: mp.signedM3u8Url,
+          referer: 'https://megaplay.buzz/',
+          isDirect: true,
+          cleanRaw: true,
+          embeddedSubtitles: mp.subtitles,
+          intro: mp.intro,
+          outro: mp.outro,
+        };
         const hasEs = mp.subtitles.some((s) => s.srclang === 'es' || s.srclang === 'es-419');
         const hasAr = mp.subtitles.some((s) => s.srclang === 'ar');
         recordDiag({
           provider: 'Original JP (Clean)',
           audio: 'jp-sub',
-          status: mpPlayable ? 'ok' : 'http_error',
-          ...(mpPlayable ? {} : { httpCode: 403 }),
+          status: 'ok',
           latencyMs: Date.now() - t0,
           candidateCount: 1,
-          directCount: mpPlayable ? 1 : 0,
-          detail: mpPlayable
-            ? `HLS limpio sin subtítulos incrustados · Subs: ${hasEs ? 'ES✓' : 'ES—'} ${hasAr ? 'AR✓' : 'AR—'} (${mp.subtitles.length} pistas)`
-            : `CDN bloqueado (403); subs conservados (${mp.subtitles.length} pistas)`,
+          directCount: 1,
+          detail: `HLS limpio sin subtítulos incrustados · Subs: ${hasEs ? 'ES✓' : 'ES—'} ${hasAr ? 'AR✓' : 'AR—'} (${mp.subtitles.length} pistas)`,
         });
       } else {
         recordDiag({
@@ -1794,11 +1771,11 @@ export async function resolveEpisodeForAllTracks(params: {
     const mpTrackTyped = megaPlayTrack as ResolvedTrack | null;
     const s2TrackTyped = a4uS2Track as ResolvedTrack | null;
     for (const s of a4uS2Subs) pushMergedSub(s);
-    for (const s of megaPlaySubs) pushMergedSub(s);
+    for (const s of mpTrackTyped?.embeddedSubtitles || []) pushMergedSub(s);
     if (s2TrackTyped && cleanSubsMerged.length) {
       s2TrackTyped.embeddedSubtitles = cleanSubsMerged;
-      if (megaPlayIntro) s2TrackTyped.intro = megaPlayIntro;
-      if (megaPlayOutro) s2TrackTyped.outro = megaPlayOutro;
+      if (mpTrackTyped?.intro) s2TrackTyped.intro = mpTrackTyped.intro;
+      if (mpTrackTyped?.outro) s2TrackTyped.outro = mpTrackTyped.outro;
     }
     if (mpTrackTyped && cleanSubsMerged.length) {
       mpTrackTyped.embeddedSubtitles = cleanSubsMerged;
@@ -2054,27 +2031,6 @@ export function matchAnime4UpEpisodeLink(epLinks: string[], epNum: number): stri
   return '';
 }
 
-export function matchAnime4UpEpisodeFromHtml(html: string, epNum: number): string {
-  const n = Math.max(1, Math.floor(Number(epNum) || 1));
-  // 1) Match by visible anchor text first (older animes like Death Note & JJK use random URL slugs!)
-  const textRe = new RegExp(`(?:الحلقة|episode|ep)\\s*0*${n}(?!\\d)`, 'i');
-  const seenUrls = new Set<string>();
-  const epLinks: string[] = [];
-  for (const m of String(html || '').matchAll(
-    /<a[^>]+href="(https:\/\/animee4up\.com\/episode\/[^"]+)"[^>]*>([\s\S]{0,240}?)<\/a>/gi
-  )) {
-    const u = m[1];
-    if (!seenUrls.has(u)) {
-      seenUrls.add(u);
-      epLinks.push(u);
-    }
-    const label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    if (label && textRe.test(label)) return u;
-  }
-  // 2) Fallback to URL pattern matching
-  return matchAnime4UpEpisodeLink(epLinks, n);
-}
-
 function normalizeAnime4UpQuality(rawQ: string): string {
   const q = String(rawQ || '').trim();
   if (/fhd|1080/i.test(q)) return 'FHD 1080p';
@@ -2088,11 +2044,10 @@ function scoreAnime4UpServerRow(name: string, rawQ: string): number {
   const n = String(name || '').toLowerCase();
   const q = String(rawQ || '').toLowerCase();
   let score = 0;
-  if (n.includes('ok.ru')) score = 210;
-  else if (n.includes('vidmoly')) score = 195;
+  if (n.includes('vidmoly')) score = 200;
   else if (n.includes('mp4upload')) score = 185;
-  else if (n.includes('sendvid') || n.includes('bkvideo')) score = 170;
-  else if (n.includes('voe')) score = 115;
+  else if (n.includes('sendvid') || n.includes('bkvideo') || n.includes('ok.ru')) score = 150;
+  else if (n.includes('voe')) score = 110;
   else score = 40;
   if (/fhd|1080/i.test(q)) score += 40;
   else if (/متعدد|\bhd\b|720/i.test(q)) score += 20;
@@ -2175,7 +2130,10 @@ async function resolveAnime4UpHardsubServers(
   const tryLoadAnimePage = async (animeUrl: string): Promise<Array<{ name: string; url: string }>> => {
     try {
       const aHtml = await fetchTextUpstream(animeUrl, {}, 3800);
-      const matchEp = matchAnime4UpEpisodeFromHtml(aHtml, epNum);
+      const epLinks = [
+        ...new Set([...aHtml.matchAll(/href="(https:\/\/animee4up\.com\/episode\/[^"]+)"/gi)].map((m) => m[1])),
+      ];
+      const matchEp = matchAnime4UpEpisodeLink(epLinks, epNum);
       if (!matchEp) return [];
       return await tryLoadEp(matchEp);
     } catch {

@@ -7897,16 +7897,6 @@
           playActiveSource();
           return;
         }
-        // Respaldo automático: si todos los servidores AR directos fallan o tardan demasiado, pasar a 1080p limpio (sin subs españoles)
-        const currentIsClean = Boolean(getActiveSourceObj()?.cleanRaw);
-        if (!currentIsClean && Array.isArray(state.resolvedData?.cleanTracks) && state.resolvedData.cleanTracks.length) {
-          const resumeAt = video && video.currentTime > 1 ? Math.floor(video.currentTime) : (state.pendingResumeSeconds || 0);
-          if (switchToCachedCleanRawSources(resumeAt, state.selectedAudio === 'ar' ? 'ar' : 'jp-sub')) {
-            showToast('Cambiando a servidor 1080p limpio de respaldo...');
-            searchOpenSubtitles(true);
-            return;
-          }
-        }
         showDirectStreamUnavailable(errMsg || 'No se pudo reproducir el stream directo de este episodio.');
       };
       state.activeFailOverFn = failOverToNextSource;
@@ -8012,20 +8002,6 @@
         });
       } else {
         video.src = effectiveUrl;
-        video.onloadedmetadata = () => {
-          if (playToken !== state.watchdogActiveToken) return;
-          if (video.readyState < 2) {
-            const msgEl = document.getElementById('overlay-msg');
-            if (msgEl) msgEl.textContent = 'Cargando vídeo...';
-            clearTimeout(state.overlayTimer);
-            state.overlayTimer = setTimeout(() => {
-              if (playToken !== state.watchdogActiveToken) return;
-              if (video.readyState < 2 && !video.classList.contains('hidden')) {
-                failOverToNextSource('Tiempo de espera agotado al conectar con el stream.');
-              }
-            }, 14000);
-          }
-        };
         video.onloadeddata = () => markNativeReady();
         video.onerror = () => {
           const code = video.error?.code || 0;
@@ -8048,7 +8024,6 @@
         }
       }
 
-      const initialTimeoutMs = isHlsStream ? 12000 : 20000;
       clearTimeout(state.overlayTimer);
       state.overlayTimer = setTimeout(() => {
         if (playToken !== state.watchdogActiveToken) return;
@@ -8057,17 +8032,17 @@
             provider: 'Player Timeout',
             audio: state.selectedAudio,
             status: 'timeout',
-            latencyMs: initialTimeoutMs,
+            latencyMs: 11000,
             candidateCount: 1,
             directCount: 0,
-            detail: `Timeout ${Math.round(initialTimeoutMs / 1000)}s conectando con el stream`
+            detail: 'Timeout 11s conectando con el stream'
           });
           failOverToNextSource('Tiempo de espera agotado al conectar con el stream.');
         } else {
           overlay.classList.add('hidden');
           showPlayerControls(true);
         }
-      }, initialTimeoutMs);
+      }, 11000);
     }
 
     function updateNowPlayingLabel() {
