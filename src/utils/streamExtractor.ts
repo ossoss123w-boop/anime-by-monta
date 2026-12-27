@@ -52,10 +52,10 @@ export function extractDirectVideoCandidatesFromHtml(
     }
   };
 
-  // 1. <source src="...mp4/m3u8" label="1080p">
-  const sourceTagRe = /<source\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
+  // 1. <source src="...mp4/m3u8"> and <video src="...mp4/m3u8">
+  const mediaTagRe = /<(?:source|video)\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
   let m: RegExpExecArray | null;
-  while ((m = sourceTagRe.exec(body)) !== null) {
+  while ((m = mediaTagRe.exec(body)) !== null) {
     addCandidate(m[1], m[0]);
   }
 
@@ -104,7 +104,7 @@ export function extractDirectVideoCandidatesFromHtml(
 
 export function inferAudioLangFromLabel(label: string): AudioDubLang {
   const s = String(label || '').toLowerCase();
-  if (/\(ar\)|árabe|arabic|okanime|blkom|shahiid/.test(s)) return 'ar';
+  if (/^ar\b|\bar\s*hd\b|\(ar\)|árabe|arabic|okanime|blkom|shahiid|share4max|megamax|anime4up/.test(s)) return 'ar';
   if (/\bdub\b|\blatino\b|\bcastellano\b|\bdoblaje\b|\bespañol dub\b/i.test(s)) return 'es';
   return 'jp';
 }
@@ -151,11 +151,15 @@ export function pickBestSourceForPreferences(
       score += 25;
     }
 
-    // Host reliability bonus
+    // Host reliability bonus & Cloudflare white-screen iframe penalty
     if (url.includes('.m3u8')) score += 45;
-    if (url.includes('mp4upload') || url.includes('sendvid') || url.includes('bkvideo')) score += 35;
-    if (url.includes('voe') || url.includes('byse') || url.includes('upn')) score += 30;
+    if (url.includes('mp4upload') || url.includes('sendvid') || url.includes('bkvideo')) score += 45;
+    if (url.includes('share4max') || url.includes('megamax')) score += 40;
+    if (url.includes('byse') || url.includes('upn')) score += 30;
     if (url.includes('filemoon') || url.includes('streamwish')) score += 25;
+    if (!src.isDirect && src.mode !== 'video' && /(voe\.sx|zilla-networks\.com)/i.test(url)) {
+      score -= 450;
+    }
 
     return score;
   };

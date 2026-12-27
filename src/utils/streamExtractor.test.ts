@@ -51,6 +51,29 @@ test('pickBestSourceForPreferences matches audio dub, prefers direct HTML5, and 
   assert.equal(arBest?.url, 'https://cdn.test/ar_1080p.mp4');
 });
 
+test('extractDirectVideoCandidatesFromHtml supports <video src> and prefers non-challenge hosts over voe.sx', () => {
+  const html = `<video id="player" src="https://a2.mp4upload.com:183/d/abc123/video.mp4"></video>`;
+  const candidates = extractDirectVideoCandidatesFromHtml(html);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].url, 'https://a2.mp4upload.com:183/d/abc123/video.mp4');
+  assert.equal(candidates[0].isHls, false);
+
+  assert.equal(inferAudioLangFromLabel('AR HD · FHD #1'), 'ar');
+  assert.equal(inferAudioLangFromLabel('AR HD · 1080p BDrip'), 'ar');
+
+  const dubPool = [
+    { label: 'Voe (DUB)', url: 'https://voe.sx/e/dub1', mode: 'iframe' as const, isDirect: false },
+    { label: 'MP4Upload (DUB)', url: 'https://www.mp4upload.com/embed-dub.html', mode: 'iframe' as const, isDirect: false },
+  ];
+  assert.equal(pickBestSourceForPreferences(dubPool, 'es', 'auto')?.url, 'https://www.mp4upload.com/embed-dub.html');
+
+  const arPool = [
+    { label: 'Voe (SUB)', url: 'https://voe.sx/e/sub1', mode: 'iframe' as const, isDirect: false },
+    { label: 'AR HD · FHD #1', url: 'https://share4max.com/iframe/LU1uRhxO00BLl', mode: 'iframe' as const, isDirect: false },
+  ];
+  assert.equal(pickBestSourceForPreferences(arPool, 'ar', 'auto')?.url, 'https://share4max.com/iframe/LU1uRhxO00BLl');
+});
+
 test('formatPlayerRemaining displays Crunchyroll elapsed / negative remaining time', () => {
   assert.equal(formatPlayerRemaining(25, 1419), '00:25 / -23:14');
   assert.equal(formatPlayerRemaining(0, 0), '00:00 / 00:00');

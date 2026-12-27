@@ -2848,6 +2848,7 @@
       streamExtractionCache: new Map(),
       dubExtractionCache: new Map(),
       failedDirectUrls: new Set(),
+      activePlaybackUrl: '',
       activeBlobSubUrl: null,
       pendingSubtitle: null,
       // Watch2Together & network caching
@@ -4564,6 +4565,7 @@
           url,
           mode: direct ? 'video' : 'iframe',
           isDirect: direct,
+          audioLang: 'ar',
           group: 'AR'
         });
       }
@@ -4587,6 +4589,7 @@
           url,
           mode: direct ? 'video' : 'iframe',
           isDirect: direct,
+          audioLang: 'ar',
           group: 'AR'
         });
       }
@@ -4753,6 +4756,7 @@
           url,
           mode: 'iframe',
           isDirect: false,
+          audioLang: 'ar',
           group: 'HD'
         });
       }
@@ -5146,6 +5150,7 @@
     function resetWatchViewBeforeLoad(slug, preview = null) {
       clearTimeout(state.overlayTimer);
       clearTimeout(state.controlsHideTimer);
+      state.activePlaybackUrl = '';
       destroyHls();
       closePlayerSettings();
       const video = document.getElementById('native-video');
@@ -5840,14 +5845,18 @@
       }
 
       try {
-        const [okSrvs, blkomSrvs] = await Promise.all([
-          fetchOkAnimeEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl),
-          fetchBlkomEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl)
+        const [okSrvs, blkomSrvs, shahiidSrvs] = await Promise.all([
+          fetchOkAnimeEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl).catch(() => []),
+          fetchBlkomEpisodeServers(slug, cleanTitle, epNum, manualEpisodeUrl).catch(() => []),
+          manualEpisodeUrl ? Promise.resolve([]) : fetchShahiidEpisodeServers(slug, cleanTitle, epNum).catch(() => [])
         ]);
         if (loadId !== state.activeLoadId) return;
 
         const seen = new Set();
-        const combined = [...okSrvs, ...blkomSrvs].filter(s => {
+        const existingArInHd = (state.hdSources || []).filter(s => s && (s.audioLang === 'ar' || (window.__BYMONTA_EXTRACTOR__?.inferAudioLangFromLabel(s.label) === 'ar')));
+        const combined = [...shahiidSrvs, ...okSrvs, ...blkomSrvs, ...existingArInHd].map(s => (
+          s ? { ...s, audioLang: 'ar' } : null
+        )).filter(s => {
           if (!s?.url || seen.has(s.url)) return false;
           seen.add(s.url);
           return true;
@@ -5869,11 +5878,12 @@
         writeArCache(cacheKey, combined);
         state.arSources = combined;
         state.arEpisodeStatus = 'ready';
-        if (!state.sources.length && state.activeHdSourceIdx < 0) {
-          state.activeServerGroup = 'AR';
-          state.activeArSourceIdx = 0;
+        if (state.audioLang === 'ar' || (!state.sources.length && state.activeHdSourceIdx < 0)) {
+          const picked = selectBestSourceForCurrentPreferences();
           renderServersBar();
-          playActiveSource();
+          if (picked && picked.url !== state.activePlaybackUrl) {
+            playActiveSource();
+          }
         } else {
           renderArabicServersBar();
         }
@@ -6229,6 +6239,21 @@
       playActiveSource();
     }
 
+    function isChallengeOrBlockedEmbed(url) {
+      const s = String(url || '');
+      if (!s) return false;
+      if (NET.re.blockedEmbed && NET.re.blockedEmbed.test(s)) return true;
+      if (/^https?:\/\/(?:www\.)?voe\.sx\//i.test(s)) return true;
+      return false;
+    }
+
+    function getSourceAudioLang(src) {
+      if (!src) return 'jp';
+      if (src.audioLang) return src.audioLang;
+      const ext = window.__BYMONTA_EXTRACTOR__;
+      return ext ? ext.inferAudioLangFromLabel(src.label) : 'jp';
+    }
+
     async function extractDirectStreamFromEmbed(src) {
       if (!src?.url) return [];
       if (src.isDirect) return [{ url: src.url, quality: src.quality || 'auto', isHls: isHlsUrl(src.url) }];
@@ -6254,35 +6279,68 @@
       }
     }
 
-    async function autoExtractDirectStreamsForActiveEpisode(loadId, forceSwitchToVideo = false) {
+    async function autoExtractDirectStreamsForActiveEpisode(loadId, forceSwitchToVideo = false, targetLang = null) {
       if (loadId !== state.activeLoadId) return false;
-      const pool = [...state.hdSources, ...state.sources, ...state.arSources].filter(s => s && !s.isDirect && (!NET.re.blockedEmbed || !NET.re.blockedEmbed.test(s.url)));
+      const desiredLang = targetLang || state.audioLang || 'jp';
+      const rawPool = [...state.hdSources, ...state.dubSources, ...state.sources, ...state.arSources]
+        .filter(s => s && !s.isDirect && !isChallengeOrBlockedEmbed(s.url));
+
+      const hostScore = (src) => {
+        const u = String(src?.url || '').toLowerCase();
+        const langMatch = getSourceAudioLang(src) === desiredLang ? 1000 : 0;
+        let hostWeight = 10;
+        if (/mp4upload|sendvid|bkvideo/.test(u)) hostWeight = 90;
+        else if (/share4max|megamax/.test(u)) hostWeight = 75;
+        else if (/byse|upn|streamwish|filemoon/.test(u)) hostWeight = 60;
+        return langMatch + hostWeight;
+      };
+
+      const seenPoolUrls = new Set();
+      const pool = rawPool
+        .filter(s => {
+          if (seenPoolUrls.has(s.url)) return false;
+          seenPoolUrls.add(s.url);
+          return true;
+        })
+        .sort((a, b) => hostScore(b) - hostScore(a));
+
+      const prioritizedPool = targetLang
+        ? pool.filter(s => getSourceAudioLang(s) === desiredLang)
+        : pool;
+      const scanPool = prioritizedPool.length ? prioritizedPool : pool;
+
       const extractedSources = [];
-      for (const src of pool.slice(0, 4)) {
+      let extractedTargetCount = 0;
+      for (const src of scanPool.slice(0, 8)) {
         if (loadId !== state.activeLoadId) return false;
         const cands = await extractDirectStreamFromEmbed(src);
+        const srcLang = getSourceAudioLang(src);
         for (const c of cands.slice(0, 2)) {
           const cleanUrl = NET.sanitizeHttpUrl(c.url, false);
           if (!cleanUrl) continue;
           extractedSources.push({
-            id: `ext-${extractedSources.length}`,
+            id: `ext-${srcLang}-${extractedSources.length}`,
             label: `${src.label.replace(/\([^)]*\)/g, '').trim() || 'Directo'} ${c.quality === 'auto' ? 'HD' : c.quality.toUpperCase()}`,
             url: cleanUrl,
             mode: 'video',
             isDirect: true,
-            audioLang: src.audioLang || (window.__BYMONTA_EXTRACTOR__?.inferAudioLangFromLabel(src.label) || 'jp'),
+            audioLang: srcLang,
             quality: c.quality || 'auto'
           });
+          if (srcLang === desiredLang) extractedTargetCount++;
         }
-        if (extractedSources.length) break;
+        if (extractedTargetCount > 0) break;
       }
       if (!extractedSources.length || loadId !== state.activeLoadId) return false;
       state.hdSources = mergeHdSources(extractedSources);
       state.hdEpisodeStatus = 'ready';
       const curSrc = getActiveSourceObj();
-      if (forceSwitchToVideo || !curSrc || curSrc.mode !== 'video') {
-        selectBestSourceForCurrentPreferences();
-        playActiveSource();
+      const curMatchesLang = curSrc && getSourceAudioLang(curSrc) === (state.audioLang || 'jp');
+      if (forceSwitchToVideo || !curSrc || curSrc.mode !== 'video' || !curMatchesLang || isChallengeOrBlockedEmbed(curSrc.url)) {
+        const picked = selectBestSourceForCurrentPreferences();
+        if (picked && picked.url !== state.activePlaybackUrl) {
+          playActiveSource();
+        }
       }
       renderPlayerSettingsMenu();
       return true;
@@ -6296,9 +6354,9 @@
         state.dubSources = cached;
         return cached;
       }
-      const existingDubs = [...state.sources, ...state.hdSources].filter(s =>
-        s && (s.audioLang === 'es' || /\bdub\b|\blatino\b|\bcastellano\b/i.test(s.label || ''))
-      );
+      const existingDubs = [...state.sources, ...state.hdSources]
+        .filter(s => s && getSourceAudioLang(s) === 'es')
+        .map(s => ({ ...s, audioLang: 'es' }));
       if (existingDubs.length) {
         state.dubExtractionCache.set(cacheKey, existingDubs);
         state.dubSources = existingDubs;
@@ -6327,6 +6385,40 @@
             });
           }
           if (foundDubs.length) break;
+        } catch {}
+      }
+      if (!foundDubs.length) {
+        try {
+          const cleanTitle = String(state.currentAnime?.title || baseSlug.replace(/-/g, ' '))
+            .replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, '')
+            .trim();
+          if (cleanTitle) {
+            const searchRes = await apiRequest(`/api/search?query=${encodeURIComponent(`${cleanTitle} latino`)}&page=1`, { fresh: false });
+            const mediaList = Array.isArray(searchRes?.data?.media) ? searchRes.data.media : [];
+            const dubMatch = mediaList.find(m => {
+              const ms = extractAnimeSlug(m) || '';
+              const mt = String(m?.title || '').toLowerCase();
+              return (/(latino|castellano)/i.test(ms) || /(latino|castellano|\bdub\b)/i.test(mt)) && ms !== state.currentSlug;
+            });
+            const dubSlug = dubMatch ? extractAnimeSlug(dubMatch) : '';
+            if (dubSlug) {
+              const epRes = await apiRequest(`/api/anime/${encodeURIComponent(dubSlug)}/${encodeURIComponent(epNum)}`, { fresh: false });
+              const embeds = Array.isArray(epRes?.data?.embeds) ? epRes.data.embeds : [];
+              for (const emb of embeds) {
+                const cleanUrl = NET.sanitizeHttpUrl(emb?.url, false);
+                if (!cleanUrl) continue;
+                const direct = isDirectVideoUrl(cleanUrl);
+                foundDubs.push({
+                  id: `dub-s-${foundDubs.length}`,
+                  label: `${emb.name || 'Doblaje ES'} (DUB Español)`,
+                  url: cleanUrl,
+                  mode: direct ? 'video' : 'iframe',
+                  isDirect: direct,
+                  audioLang: 'es'
+                });
+              }
+            }
+          }
         } catch {}
       }
       if (loadId !== state.activeLoadId) return [];
@@ -6737,48 +6829,109 @@
     async function setPreferredQuality(qual) {
       state.preferredQuality = qual || 'auto';
       closePlayerSettings();
-      await autoExtractDirectStreamsForActiveEpisode(state.activeLoadId, true);
-      selectBestSourceForCurrentPreferences();
-      playActiveSource();
+      const loadId = state.activeLoadId;
+      const video = document.getElementById('native-video');
+      const curTime = video && !video.classList.contains('hidden') && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+
+      if (state.hlsInstance && state.hlsLevels.length > 1) {
+        const targetH = qual === '1080p' ? 1080 : qual === '720p' ? 720 : qual === '480p' ? 480 : 0;
+        const lvlIdx = targetH ? state.hlsLevels.findIndex(l => Number(l.height) === targetH) : -1;
+        state.activeHlsLevel = lvlIdx;
+        state.hlsInstance.currentLevel = lvlIdx;
+        updateWatchInfoCard();
+        renderPlayerSettingsMenu();
+        showToast(`Calidad ajustada a ${qual === 'auto' ? 'Automática' : qual}`);
+        return;
+      }
+
+      await autoExtractDirectStreamsForActiveEpisode(loadId, true, state.audioLang || 'jp');
+      if (loadId !== state.activeLoadId) return;
+      const prevUrl = state.activePlaybackUrl;
+      const best = selectBestSourceForCurrentPreferences();
+      if (best && best.url !== prevUrl) {
+        if (curTime > 3 && !state.roomId && !state.pendingResumeSeconds) {
+          state.pendingResumeSeconds = curTime;
+        }
+        playActiveSource();
+      }
       updateWatchInfoCard();
+      renderPlayerSettingsMenu();
       showToast(`Calidad ajustada a ${qual === 'auto' ? 'Automática' : qual}`);
     }
 
     async function setAudioDubMode(lang) {
-      state.audioLang = lang || 'jp';
+      const targetLang = lang || 'jp';
+      const prevLang = state.audioLang || 'jp';
+      const video = document.getElementById('native-video');
+      const curTime = video && !video.classList.contains('hidden') && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      state.audioLang = targetLang;
       closePlayerSettings();
       const loadId = state.activeLoadId;
       const title = state.currentAnime?.title || state.currentSlug.replace(/-/g, ' ');
 
-      if (lang === 'es') {
+      if (targetLang === 'es') {
         showToast('Extrayendo doblaje al español...');
         await ensureSpanishDubSources(loadId);
-        await autoExtractDirectStreamsForActiveEpisode(loadId, false);
-      } else if (lang === 'ar') {
+        await autoExtractDirectStreamsForActiveEpisode(loadId, false, 'es');
+      } else if (targetLang === 'ar') {
         showToast('Extrayendo fuente en árabe HD...');
         await loadArabicServersForEpisode(title, state.currentEpisodeNumber || 1, loadId, '', state.currentSlug);
+        await autoExtractDirectStreamsForActiveEpisode(loadId, false, 'ar');
       } else {
         showToast('Cambiando a Japonés original...');
+        await autoExtractDirectStreamsForActiveEpisode(loadId, false, 'jp');
       }
       if (loadId !== state.activeLoadId) return;
-      selectBestSourceForCurrentPreferences();
-      playActiveSource();
+
+      const all = getAllAvailableSources();
+      const hasMatchingLang = all.some(s =>
+        s && getSourceAudioLang(s) === targetLang && !isChallengeOrBlockedEmbed(s.url)
+      ) || all.some(s => s && getSourceAudioLang(s) === targetLang);
+
+      if (!hasMatchingLang) {
+        state.audioLang = prevLang;
+        updateWatchInfoCard();
+        renderPlayerSettingsMenu();
+        showToast(
+          targetLang === 'es'
+            ? 'No hay doblaje al español disponible para este episodio'
+            : targetLang === 'ar'
+              ? 'No se encontraron fuentes en árabe para este episodio'
+              : 'No se encontró fuente en japonés original'
+        );
+        return;
+      }
+
+      const prevUrl = state.activePlaybackUrl;
+      const best = selectBestSourceForCurrentPreferences();
+      if (best && best.url !== prevUrl) {
+        if (curTime > 3 && !state.roomId && !state.pendingResumeSeconds) {
+          state.pendingResumeSeconds = curTime;
+        }
+        playActiveSource();
+      }
       updateWatchInfoCard();
+      renderPlayerSettingsMenu();
       if (!state.isApplyingRemoteSync) broadcastRoomState();
     }
 
     async function setAutoSubtitleMode(lang) {
-      state.subtitleLang = lang || 'off';
+      const targetLang = lang || 'off';
+      state.subtitleLang = targetLang;
       closePlayerSettings();
-      if (lang === 'off') {
+      if (targetLang === 'off') {
         disableSubtitles();
         updatePlayerChromeUI();
         updateWatchInfoCard();
         return;
       }
-      await autoApplySubtitleLanguage(lang, false);
+      const applied = await autoApplySubtitleLanguage(targetLang, false);
+      if (!applied && !state.pendingSubtitle) {
+        state.subtitleLang = 'off';
+      }
       updatePlayerChromeUI();
       updateWatchInfoCard();
+      renderPlayerSettingsMenu();
     }
 
     function quickCycleSubtitles() {
@@ -6869,12 +7022,27 @@
 
       clearTimeout(state.overlayTimer);
       if (!url) {
+        state.activePlaybackUrl = '';
         overlay.classList.remove('hidden');
         document.getElementById('overlay-msg').textContent = 'URL de stream no válida.';
         return;
       }
 
-      if (NET.re.blockedEmbed && NET.re.blockedEmbed.test(url)) {
+      if (isChallengeOrBlockedEmbed(url)) {
+        const desiredLang = state.audioLang || 'jp';
+        const all = getAllAvailableSources();
+        const fallbackClean =
+          all.find(s => s && s.url !== url && getSourceAudioLang(s) === desiredLang && (s.isDirect || s.mode === 'video')) ||
+          all.find(s => s && s.url !== url && getSourceAudioLang(s) === desiredLang && !isChallengeOrBlockedEmbed(s.url));
+        if (fallbackClean) {
+          if (fallbackClean.isDirect || fallbackClean.mode === 'video') {
+            playInNativeVideo(fallbackClean.url);
+          } else {
+            playInIframe(fallbackClean.url);
+          }
+          return;
+        }
+        state.activePlaybackUrl = '';
         iframe.onload = null;
         iframe.src = 'about:blank';
         iframe.classList.add('hidden');
@@ -6894,6 +7062,8 @@
         return;
       }
 
+      state.activePlaybackUrl = url;
+      iframe.style.background = '#000';
       iframe.classList.remove('hidden');
       if (spinner) spinner.classList.remove('hidden');
       if (actions) { actions.classList.add('hidden'); actions.innerHTML = ''; }
@@ -6905,7 +7075,7 @@
         overlay.classList.add('hidden');
       };
       iframe.src = url;
-      state.overlayTimer = setTimeout(() => overlay.classList.add('hidden'), 1800);
+      state.overlayTimer = setTimeout(() => overlay.classList.add('hidden'), 2200);
     }
 
     function destroyHls() {
@@ -6943,12 +7113,17 @@
     function handleDirectStreamFailure(failedUrl) {
       if (failedUrl) state.failedDirectUrls.add(failedUrl);
       const all = getAllAvailableSources();
-      const nextDirect = all.find(s => s && (s.isDirect || s.mode === 'video') && s.url && !state.failedDirectUrls.has(s.url));
+      const desiredLang = state.audioLang || 'jp';
+      const nextDirect =
+        all.find(s => s && (s.isDirect || s.mode === 'video') && getSourceAudioLang(s) === desiredLang && s.url && !state.failedDirectUrls.has(s.url)) ||
+        all.find(s => s && (s.isDirect || s.mode === 'video') && s.url && !state.failedDirectUrls.has(s.url));
       if (nextDirect) {
         playInNativeVideo(nextDirect.url);
         return;
       }
-      const nextEmbed = all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && (!NET.re.blockedEmbed || !NET.re.blockedEmbed.test(s.url)));
+      const nextEmbed =
+        all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && getSourceAudioLang(s) === desiredLang && !isChallengeOrBlockedEmbed(s.url)) ||
+        all.find(s => s && s.url && !s.isDirect && s.mode !== 'video' && !isChallengeOrBlockedEmbed(s.url));
       if (nextEmbed) {
         playInIframe(nextEmbed.url);
         return;
@@ -6964,6 +7139,7 @@
       const overlay = document.getElementById('player-overlay');
 
       bindVideoListenersOnce();
+      iframe.onload = null;
       iframe.src = 'about:blank';
       iframe.classList.add('hidden');
       document.getElementById('player-iframe-gear')?.classList.add('hidden');
@@ -6974,10 +7150,12 @@
       overlay.classList.remove('hidden');
 
       if (!streamUrl) {
+        state.activePlaybackUrl = '';
         document.getElementById('overlay-msg').textContent = 'URL de vídeo no válida.';
         return;
       }
 
+      state.activePlaybackUrl = streamUrl;
       document.getElementById('overlay-msg').textContent = 'Inicializando reproductor HD...';
 
       destroyHls();
@@ -7164,14 +7342,14 @@
       if (!silent) showToast(`Extrayendo vídeo HD y subtítulos (${lang.toUpperCase()})...`);
       const video = document.getElementById('native-video');
       if (video && video.classList.contains('hidden')) {
-        await autoExtractDirectStreamsForActiveEpisode(loadId, true);
+        await autoExtractDirectStreamsForActiveEpisode(loadId, true, state.audioLang || 'jp');
       }
-      if (loadId !== state.activeLoadId) return;
+      if (loadId !== state.activeLoadId) return false;
       const list = state.discoveredSubtitles.length ? state.discoveredSubtitles : await searchOpenSubtitles(silent);
       const targetCode = lang === 'ar' ? 'ara' : 'spa';
       const match = list.find(s => s.lang === targetCode);
       if (match) {
-        await activateRemoteSubtitle(
+        return await activateRemoteSubtitle(
           match.url,
           lang === 'ar' ? 'Árabe (Auto)' : 'Español (Auto)',
           lang === 'ar' ? 'ar' : 'es'
@@ -7179,6 +7357,7 @@
       } else if (!silent) {
         showToast(`Sin pista ${lang.toUpperCase()} automática para este capítulo (puedes subir un .SRT/.VTT)`);
       }
+      return false;
     }
 
     async function activateRemoteSubtitle(subUrl, label, lang) {
@@ -7188,8 +7367,10 @@
         const rawText = await res.text();
         const vtt = srtToVtt(rawText);
         attachVttToVideo(vtt, label, lang);
+        return true;
       } catch {
         showToast('No se pudo cargar el subtítulo automático');
+        return false;
       }
     }
 
@@ -7200,6 +7381,7 @@
       destroyHls();
       closePlayerSettings();
       clearTimeout(state.controlsHideTimer);
+      state.activePlaybackUrl = '';
       const video = document.getElementById('native-video');
       if (video) {
         video.pause();
@@ -7207,7 +7389,10 @@
         video.classList.add('hidden');
       }
       const iframe = document.getElementById('anime-iframe');
-      if (iframe) iframe.src = 'about:blank';
+      if (iframe) {
+        iframe.onload = null;
+        iframe.src = 'about:blank';
+      }
       document.getElementById('player-chrome')?.classList.add('hidden');
       document.getElementById('player-click-layer')?.classList.add('hidden');
       document.getElementById('player-center-badge')?.classList.add('hidden');
