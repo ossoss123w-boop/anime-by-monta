@@ -430,10 +430,20 @@ async function probeStreamCodec(track) {
   };
   try {
     if (track.kind === "mp4") {
-      if (track.codecHint === "h264") return "h264";
-      const res2 = await fetchWithTimeout(track.rawUrl, { headers: { ...reqHeaders, Range: "bytes=0-65535" } }, 2800);
+      const rangeEnd = track.codecHint === "h264" ? 1023 : 65535;
+      const res2 = await fetchWithTimeout(track.rawUrl, { headers: { ...reqHeaders, Range: `bytes=0-${rangeEnd}` } }, 2800);
       if (!res2.ok && res2.status !== 206) {
-        return res2.status === 404 || res2.status === 410 || res2.status >= 500 ? "dead" : track.codecHint;
+        res2.body?.cancel?.().catch(() => {
+        });
+        if (res2.status === 400 || res2.status === 403 || res2.status === 404 || res2.status === 410 || res2.status === 416 || res2.status >= 500) {
+          return "dead";
+        }
+        return track.codecHint;
+      }
+      if (track.codecHint === "h264") {
+        res2.body?.cancel?.().catch(() => {
+        });
+        return "h264";
       }
       const buf = new Uint8Array(await res2.arrayBuffer());
       const detected2 = detectCodecFromBinaryBytes(buf);
@@ -441,7 +451,12 @@ async function probeStreamCodec(track) {
     }
     const res = await fetchWithTimeout(track.rawUrl, { headers: reqHeaders }, 2800);
     if (!res.ok) {
-      return res.status === 404 || res.status === 410 || res.status >= 500 ? "dead" : track.codecHint;
+      res.body?.cancel?.().catch(() => {
+      });
+      if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 410 || res.status >= 500) {
+        return "dead";
+      }
+      return track.codecHint;
     }
     const baseUrl = res.url || track.rawUrl;
     const text = await res.text();
@@ -668,7 +683,24 @@ async function extractDirectStreamsFromEmbed(embedUrl, providerLabel, audio) {
 ${unpacked}` : html;
   const results = [];
   const seen = /* @__PURE__ */ new Set();
-  const pushStream = (rawCandidate, qHint = "", refOverride = "", codecOverride) => {
+  const detectDubAudioFromTitle = (rawTitle) => {
+    const t = decodeHtmlEntities(rawTitle || "").toLowerCase();
+    if (!t) return null;
+    if (/(?:^|[_\-\s(\[])(?:cast|castellano|esp_cast|es-cast)(?:$|[_\-\s.)\]])|espa[ñn]ol\s*(?:de\s*)?espa[ñn]a/i.test(t)) {
+      return "es-cast";
+    }
+    if (/(?:^|[_\-\s(\[])(?:lat|latino|esp_lat|es-lat|dub|doblado)(?:$|[_\-\s.)\]])|espa[ñn]ol\s*latino/i.test(t)) {
+      return "es-lat";
+    }
+    return null;
+  };
+  const pageTitleText = [
+    html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "",
+    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] || ""
+  ].join(" ");
+  const detectedEmbedAudio = audio === "jp-sub" ? detectDubAudioFromTitle(pageTitleText) : null;
+  const effectiveAudio = detectedEmbedAudio || audio;
+  const pushStream = (rawCandidate, qHint = "", refOverride = "", codecOverride, audioOverride) => {
     let clean = decodeHtmlEntities(rawCandidate).replace(/^["']|["']$/g, "").trim();
     if (!clean) return;
     if (clean.startsWith("//")) {
@@ -691,7 +723,7 @@ ${unpacked}` : html;
     const ref = refOverride || targetPageUrl;
     results.push({
       id: `ext-${results.length}-${toBase64Url(valid).slice(0, 12)}`,
-      audio,
+      audio: audioOverride || effectiveAudio,
       provider: providerLabel,
       quality: inferQuality(`${qHint} ${providerLabel} ${valid}`),
       kind,
@@ -711,17 +743,18 @@ ${unpacked}` : html;
     const optMatch = html.match(/data-options="([^"]+)"/i);
     if (optMatch?.[1]) {
       try {
-        const outer = JSON.parse(decodeHtmlEntities(optMatch[1]));
-        const metaStr = outer?.flashvars?.metadata;
-        if (metaStr) {
-          const meta = JSON.parse(metaStr);
-          if (meta.hlsManifestUrl) pushStream(meta.hlsManifestUrl, "Auto", "https://ok.ru/", "h264");
-          for (const v of meta.videos || []) {
-            if (!v?.url) continue;
-            const mapQ = v.name === "full" ? "1080p" : v.name === "hd" ? "720p" : v.name === "sd" ? "480p" : v.name || "";
-            pushStream(v.url, mapQ, "https://ok.ru/", "h264");
-          }
+        const attrDecoded = optMatch[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&#x27;/gi, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+        const outer = JSON.parse(attrDecoded);
+        const rawMeta = outer?.flashvars?.metadata;
+        const meta = typeof rawMeta === "string" ? JSON.parse(rawMeta) : rawMeta;
+        const okAudioOverride = audio === "jp-sub" && meta?.movie?.title ? detectDubAudioFromTitle(meta.movie.title) || void 0 : void 0;
+        if (meta?.hlsManifestUrl) pushStream(meta.hlsManifestUrl, "Auto", "https://ok.ru/", "h264", okAudioOverride);
+        for (const v of meta?.videos || []) {
+          if (!v?.url) continue;
+          const mapQ = v.name === "full" ? "1080p" : v.name === "hd" ? "720p" : v.name === "sd" ? "480p" : v.name || "";
+          pushStream(v.url, mapQ, "https://ok.ru/", "h264", okAudioOverride);
         }
+        if (results.length > 0) return results;
       } catch {
       }
     }
@@ -956,7 +989,7 @@ async function resolveEpisodeForAllTracks(params) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
   const ctx = await resolveGlobalAnimeContext(params.slug, params.title, params.malIdHint);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
-  const cacheKey = `resolve-v6:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
+  const cacheKey = `resolve-v7:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
   const cached = !params.forceRefresh ? getCached(cacheKey) : null;
   let allTracks;
   let diagnostics;
@@ -1007,20 +1040,21 @@ async function resolveEpisodeForAllTracks(params) {
       const t0 = Date.now();
       let count = 0;
       let lastErr = "";
-      for (const suf of suffixList) {
-        try {
-          const res = await fetchJsonUpstream(`${UPSTREAM.api}/api/anime/${encodeURIComponent(`${cleanSlug}${suf}`)}/${epNum}`, {}, 5e3);
-          for (const emb of res?.data?.embeds || []) {
-            if (emb?.url && addCand(emb.name || label, emb.url, audio)) count++;
+      await Promise.all(
+        suffixList.map(async (suf) => {
+          try {
+            const res = await fetchJsonUpstream(`${UPSTREAM.api}/api/anime/${encodeURIComponent(`${cleanSlug}${suf}`)}/${epNum}`, {}, 2600);
+            for (const emb of res?.data?.embeds || []) {
+              if (emb?.url && addCand(emb.name || label, emb.url, audio)) count++;
+            }
+            for (const dl of res?.data?.downloads || []) {
+              if (dl?.url && addCand(dl.name || label, dl.url, audio)) count++;
+            }
+          } catch (e) {
+            lastErr = e?.message || "";
           }
-          for (const dl of res?.data?.downloads || []) {
-            if (dl?.url && addCand(dl.name || label, dl.url, audio)) count++;
-          }
-          if (count > 0) break;
-        } catch (e) {
-          lastErr = e?.message || "";
-        }
-      }
+        })
+      );
       recordDiag({
         provider: label,
         audio,
@@ -1082,8 +1116,8 @@ async function resolveEpisodeForAllTracks(params) {
       ];
       await Promise.all(
         attempts.map(async ({ s, a }) => {
-          for (const host of [UPSTREAM.hd1Alt, UPSTREAM.hd1]) {
-            const html = await fetchTextUpstream(`${host}/ver/${encodeURIComponent(s)}-episodio-${epNum}`, {}, 4800).catch(() => "");
+          for (const host of [UPSTREAM.hd1, UPSTREAM.hd1Alt]) {
+            const html = await fetchTextUpstream(`${host}/ver/${encodeURIComponent(s)}-episodio-${epNum}`, {}, 2800).catch(() => "");
             const vids = parseMonosChinosVideos(html);
             if (vids.length) {
               for (const v of vids) if (addCand(`MonosChinos \xB7 ${v.name}`, v.url, a)) count++;
@@ -1120,17 +1154,17 @@ async function resolveEpisodeForAllTracks(params) {
     const flvJkTask = (async () => {
       const t0 = Date.now();
       let count = 0;
-      const flvRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`, {}, 2800);
+      const flvRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(cleanSlug)}-${epNum}`, {}, 1500);
       if (flvRes.ok) {
         for (const v of parseAnimeFlvVideos(flvRes.text)) {
           if (addCand(v.name, v.url, v.audio)) count++;
         }
         if (count === 0 && aliases[0]) {
-          const sRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/browse?q=${encodeURIComponent(aliases[0])}`, {}, 2800);
+          const sRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/browse?q=${encodeURIComponent(aliases[0])}`, {}, 1500);
           if (sRes.ok) {
             const best = pickBestTitleMatch(parseAnimeFlvSearch(sRes.text), aliases);
             if (best?.slug) {
-              const epRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(best.slug)}-${epNum}`, {}, 2800);
+              const epRes = await fetchTextWithMeta(`${UPSTREAM.hd5}/ver/${encodeURIComponent(best.slug)}-${epNum}`, {}, 1500);
               if (epRes.ok) {
                 for (const v of parseAnimeFlvVideos(epRes.text)) {
                   if (addCand(v.name, v.url, v.audio)) count++;
@@ -1143,7 +1177,7 @@ async function resolveEpisodeForAllTracks(params) {
       let jkStatus = 0;
       let jkErr = "";
       if (count === 0) {
-        const jkRes = await fetchTextWithMeta(`${UPSTREAM.hd4}/${encodeURIComponent(cleanSlug)}/${epNum}/`, {}, 2600);
+        const jkRes = await fetchTextWithMeta(`${UPSTREAM.hd4}/${encodeURIComponent(cleanSlug)}/${epNum}/`, {}, 1500);
         jkStatus = jkRes.status;
         jkErr = jkRes.error || "";
         if (jkRes.ok) {
@@ -1257,36 +1291,58 @@ async function resolveEpisodeForAllTracks(params) {
       }
     })();
     let megaPlayTrack = null;
+    let megaPlaySubs = [];
+    let megaPlayIntro = void 0;
+    let megaPlayOutro = void 0;
     const megaPlayTask = (async () => {
       const t0 = Date.now();
       const mp = await resolveMegaPlayData(ctx.malId, ctx.anilistId, epNum);
       if (mp?.signedM3u8Url) {
-        megaPlayTrack = {
-          id: `megaplay-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
-          audio: "jp-sub",
-          provider: "Original JP (Clean)",
-          quality: "1080p",
-          kind: "hls",
-          codecHint: "h264",
-          streamUrl: mp.signedM3u8Url,
-          rawUrl: mp.signedM3u8Url,
-          referer: "https://megaplay.buzz/",
-          isDirect: true,
-          cleanRaw: true,
-          embeddedSubtitles: mp.subtitles,
-          intro: mp.intro,
-          outro: mp.outro
-        };
+        megaPlaySubs = mp.subtitles || [];
+        megaPlayIntro = mp.intro ?? void 0;
+        megaPlayOutro = mp.outro ?? void 0;
+        let mpPlayable = true;
+        try {
+          const chk = await fetchWithTimeout(
+            mp.signedM3u8Url,
+            { headers: { "User-Agent": BROWSER_UA, Referer: "https://megaplay.buzz/" } },
+            2200
+          );
+          mpPlayable = chk.ok;
+          chk.body?.cancel?.().catch(() => {
+          });
+        } catch {
+          mpPlayable = false;
+        }
+        if (mpPlayable) {
+          megaPlayTrack = {
+            id: `megaplay-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
+            audio: "jp-sub",
+            provider: "Original JP (Clean)",
+            quality: "1080p",
+            kind: "hls",
+            codecHint: "h264",
+            streamUrl: mp.signedM3u8Url,
+            rawUrl: mp.signedM3u8Url,
+            referer: "https://megaplay.buzz/",
+            isDirect: true,
+            cleanRaw: true,
+            embeddedSubtitles: mp.subtitles,
+            intro: mp.intro,
+            outro: mp.outro
+          };
+        }
         const hasEs = mp.subtitles.some((s) => s.srclang === "es" || s.srclang === "es-419");
         const hasAr = mp.subtitles.some((s) => s.srclang === "ar");
         recordDiag({
           provider: "Original JP (Clean)",
           audio: "jp-sub",
-          status: "ok",
+          status: mpPlayable ? "ok" : "http_error",
+          ...mpPlayable ? {} : { httpCode: 403 },
           latencyMs: Date.now() - t0,
           candidateCount: 1,
-          directCount: 1,
-          detail: `HLS limpio sin subt\xEDtulos incrustados \xB7 Subs: ${hasEs ? "ES\u2713" : "ES\u2014"} ${hasAr ? "AR\u2713" : "AR\u2014"} (${mp.subtitles.length} pistas)`
+          directCount: mpPlayable ? 1 : 0,
+          detail: mpPlayable ? `HLS limpio sin subt\xEDtulos incrustados \xB7 Subs: ${hasEs ? "ES\u2713" : "ES\u2014"} ${hasAr ? "AR\u2713" : "AR\u2014"} (${mp.subtitles.length} pistas)` : `CDN no disponible (403); subs conservados (${mp.subtitles.length} pistas)`
         });
       } else {
         recordDiag({
@@ -1330,15 +1386,16 @@ async function resolveEpisodeForAllTracks(params) {
       if (s.includes("uqload") || s.includes("goodstream")) return 78;
       return 45;
     };
-    candidates.sort((a, b) => {
-      if (params.requestedAudio === "ar") {
-        const aAr = a.audio === "ar" ? 1 : 0;
-        const bAr = b.audio === "ar" ? 1 : 0;
-        if (aAr !== bAr) return bAr - aAr;
-      }
-      return extractScore(b.url, b.name) - extractScore(a.url, a.name);
-    });
-    const topCandidates = candidates.slice(0, 8);
+    const priorityAudio = params.requestedAudio === "auto" ? "jp-sub" : params.requestedAudio;
+    const scoreCand = (a) => extractScore(a.url, a.name);
+    const primaryCands = candidates.filter((c) => c.audio === priorityAudio).sort((a, b) => scoreCand(b) - scoreCand(a));
+    const otherCands = candidates.filter((c) => c.audio !== priorityAudio).sort((a, b) => scoreCand(b) - scoreCand(a));
+    const topCandidates = [];
+    const dubReserve = priorityAudio === "jp-sub" ? Math.min(2, otherCands.length) : 0;
+    const primaryLimit = Math.min(primaryCands.length, 8 - dubReserve);
+    topCandidates.push(...primaryCands.slice(0, primaryLimit));
+    const remSlots = Math.max(0, 8 - topCandidates.length);
+    if (remSlots > 0) topCandidates.push(...otherCands.slice(0, remSlots));
     const extractedArrays = await Promise.all(
       topCandidates.map(async (c) => {
         const direct = await extractDirectStreamsFromEmbed(c.url, c.name, c.audio);
@@ -1393,11 +1450,11 @@ async function resolveEpisodeForAllTracks(params) {
     const mpTrackTyped = megaPlayTrack;
     const s2TrackTyped = a4uS2Track;
     for (const s of a4uS2Subs) pushMergedSub(s);
-    for (const s of mpTrackTyped?.embeddedSubtitles || []) pushMergedSub(s);
+    for (const s of megaPlaySubs) pushMergedSub(s);
     if (s2TrackTyped && cleanSubsMerged.length) {
       s2TrackTyped.embeddedSubtitles = cleanSubsMerged;
-      if (mpTrackTyped?.intro) s2TrackTyped.intro = mpTrackTyped.intro;
-      if (mpTrackTyped?.outro) s2TrackTyped.outro = mpTrackTyped.outro;
+      if (megaPlayIntro) s2TrackTyped.intro = megaPlayIntro;
+      if (megaPlayOutro) s2TrackTyped.outro = megaPlayOutro;
     }
     if (mpTrackTyped && cleanSubsMerged.length) {
       mpTrackTyped.embeddedSubtitles = cleanSubsMerged;
@@ -1520,65 +1577,58 @@ function parseAnime4UpS2ArabicVtts(html) {
 }
 async function resolveAnime4UpS2Data(malId, epNum) {
   if (!malId) return null;
-  const cacheKey = `a4u-s2:v1:${malId}:${epNum}`;
+  const cacheKey = `a4u-s2:v3:${malId}:${epNum}`;
   const cached = getCached(cacheKey);
   if (cached) return cached === "none" ? null : cached;
-  const pageUrl = `${UPSTREAM.a4uS2}/Anime4up-S2/mal/${malId}/${epNum}/sub/`;
-  try {
-    const res = await fetchWithTimeout(
-      pageUrl,
-      {
-        headers: {
-          "User-Agent": BROWSER_UA,
-          Referer: `${UPSTREAM.a4u}/`
-        }
-      },
-      4500
-    );
-    if (!res.ok) {
-      setCached(cacheKey, "none", 5 * 60 * 1e3);
-      return null;
-    }
-    const html = await res.text();
-    const hlsUrl = parseAnime4UpS2Stream(html);
-    if (!hlsUrl) {
-      setCached(cacheKey, "none", 5 * 60 * 1e3);
-      return null;
-    }
-    let quality = "1080p";
+  const probeEndpoint = async (pageUrl) => {
     try {
+      const res = await fetchWithTimeout(
+        pageUrl,
+        {
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Referer: `${UPSTREAM.a4u}/`
+          }
+        },
+        3800
+      );
+      if (!res.ok) return null;
+      const html = await res.text();
+      const hlsUrl = parseAnime4UpS2Stream(html);
+      if (!hlsUrl) return null;
+      let quality = "1080p";
       const mRes = await fetchWithTimeout(
         hlsUrl,
         { headers: { "User-Agent": BROWSER_UA, Referer: `${UPSTREAM.a4uS2}/` } },
         3200
       );
-      if (!mRes.ok) {
-        setCached(cacheKey, "none", 3 * 60 * 1e3);
-        return null;
-      }
+      if (!mRes.ok) return null;
       const mTxt = await mRes.text();
-      if (!mTxt.includes("#EXTM3U")) {
-        setCached(cacheKey, "none", 3 * 60 * 1e3);
-        return null;
-      }
+      if (!mTxt.includes("#EXTM3U")) return null;
       if (/1920x1080|1080p/i.test(mTxt)) quality = "1080p";
       else if (/1280x720|720p/i.test(mTxt)) quality = "720p";
       else quality = "Auto";
+      return {
+        hlsUrl,
+        referer: `${UPSTREAM.a4uS2}/`,
+        quality,
+        subtitles: parseAnime4UpS2ArabicVtts(html)
+      };
     } catch {
       return null;
     }
-    const subtitles = parseAnime4UpS2ArabicVtts(html);
-    const result = {
-      hlsUrl,
-      referer: `${UPSTREAM.a4uS2}/`,
-      quality,
-      subtitles
-    };
-    setCached(cacheKey, result, 10 * 60 * 1e3);
-    return result;
-  } catch {
-    return null;
+  };
+  const [s2Res, s4Res] = await Promise.all([
+    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S2/mal/${malId}/${epNum}/sub/`),
+    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S4/mal/${malId}/${epNum}/sub/`)
+  ]);
+  const winner = s2Res || s4Res;
+  if (winner) {
+    setCached(cacheKey, winner, 10 * 60 * 1e3);
+    return winner;
   }
+  setCached(cacheKey, "none", 3 * 60 * 1e3);
+  return null;
 }
 function matchAnime4UpEpisodeLink(epLinks, epNum) {
   const n = Math.max(1, Math.floor(Number(epNum) || 1));
