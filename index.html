@@ -1253,13 +1253,14 @@
       display: inline-flex;
       align-items: center;
       gap: 0.45rem;
-      background: rgba(12, 13, 19, 0.88);
-      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(12, 13, 19, 0.78);
+      border: 1px solid rgba(244, 117, 33, 0.28);
       border-radius: 99px;
       padding: 0.25rem 0.75rem;
       font-size: 0.72rem;
       font-weight: 700;
-      color: #f3f4f6;
+      letter-spacing: 0.06em;
+      color: rgba(244, 162, 97, 0.92);
       flex-shrink: 0;
     }
 
@@ -2581,7 +2582,7 @@
             <!-- TOP PLAYER INFO OVERLAY -->
             <div id="player-top-bar" class="player-top-bar hidden">
               <span id="player-top-title" class="player-top-title">BY_MONTA · Sin anuncios</span>
-              <span id="player-top-badge" class="player-top-badge">STREAM DIRECTO</span>
+              <span id="player-top-badge" class="player-top-badge">BY.MONTA</span>
             </div>
 
             <!-- CENTER FEEDBACK FLASH -->
@@ -6735,7 +6736,7 @@
       const src = getActiveSourceObj();
       if (topTitleEl) topTitleEl.textContent = `${title} · Episodio ${ep}`;
       if (topBadgeEl) {
-        topBadgeEl.textContent = src ? `${getAudioLabel(src.audio)} · ${getCurrentQualityLabel()}` : 'BY_MONTA HD';
+        topBadgeEl.textContent = 'BY.MONTA';
       }
     }
 
