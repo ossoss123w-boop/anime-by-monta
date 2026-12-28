@@ -1227,11 +1227,11 @@
     .player-top-bar {
       position: absolute;
       inset: 0 0 auto 0;
-      padding: 0.85rem 1.15rem 2.2rem;
+      padding: 0.85rem 7.5rem 2.2rem 1.15rem;
       background: linear-gradient(180deg, rgba(5, 6, 10, 0.84) 0%, transparent 100%);
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-start;
       gap: 0.75rem;
       z-index: 11;
       pointer-events: none;
@@ -1250,17 +1250,21 @@
     }
 
     .player-top-badge {
+      position: absolute;
+      top: 0.85rem;
+      right: 1.15rem;
+      z-index: 11;
+      pointer-events: none;
       display: inline-flex;
       align-items: center;
       font-family: var(--font-display);
-      font-size: 0.82rem;
+      font-size: 0.78rem;
       font-weight: 800;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.16em;
       text-transform: uppercase;
-      color: rgba(255, 236, 219, 0.64);
-      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.78), 0 0 14px rgba(244, 117, 33, 0.16);
+      color: rgba(255, 240, 224, 0.56);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.78), 0 0 10px rgba(0, 0, 0, 0.45);
       user-select: none;
-      flex-shrink: 0;
     }
 
     .player-center-flash {
@@ -2557,7 +2561,10 @@
       <div class="watch-topbar">
         <button type="button" class="btn btn-sm" data-focusable="true" onclick="goHome()">← Volver al catálogo</button>
         <div id="now-playing-label" class="section-sub" style="font-weight:700;color:var(--accent);"></div>
-        <button type="button" class="btn btn-sm btn-cr-outline" data-focusable="true" onclick="createOrCopyRoom()">Watch2Together</button>
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <button type="button" class="btn btn-sm" data-focusable="true" onclick="copyAnimeShareLink()">Compartir enlace</button>
+          <button type="button" class="btn btn-sm btn-cr-outline" data-focusable="true" onclick="createOrCopyRoom()">Watch2Together</button>
+        </div>
       </div>
 
       <div id="watch-layout" class="watch-layout">
@@ -2581,8 +2588,10 @@
             <!-- TOP PLAYER INFO OVERLAY -->
             <div id="player-top-bar" class="player-top-bar hidden">
               <span id="player-top-title" class="player-top-title">BY_MONTA · Sin anuncios</span>
-              <span id="player-top-badge" class="player-top-badge">BY.MONTA</span>
             </div>
+
+            <!-- PERMANENT VIDEO WATERMARK -->
+            <span id="player-top-badge" class="player-top-badge">BY.MONTA</span>
 
             <!-- CENTER FEEDBACK FLASH -->
             <div id="player-center-flash" class="player-center-flash" aria-hidden="true"></div>
@@ -5669,13 +5678,57 @@
       }
     }
 
+    function buildAnimeShareUrl(slug, ep = 1) {
+      const url = new URL(window.location.origin + '/');
+      if (slug) url.searchParams.set('slug', slug);
+      const epNum = Math.max(1, parseInt(String(ep || 1), 10) || 1);
+      url.searchParams.set('ep', String(epNum));
+      return url.toString();
+    }
+
+    function syncAnimeUrl(slug, ep = 1, mode = 'replace') {
+      if (!slug) return;
+      try {
+        const url = new URL(window.location.href);
+        url.pathname = '/';
+        url.hash = '';
+        url.searchParams.set('slug', slug);
+        const epNum = Math.max(1, parseInt(String(ep || 1), 10) || 1);
+        url.searchParams.set('ep', String(epNum));
+        if (state.roomId) url.searchParams.set('room', state.roomId);
+        const nextHref = url.toString();
+        if (nextHref !== window.location.href) {
+          if (mode === 'push') {
+            window.history.pushState({ slug, ep: epNum }, '', nextHref);
+          } else {
+            window.history.replaceState({ slug, ep: epNum }, '', nextHref);
+          }
+        }
+      } catch {}
+    }
+
+    async function copyAnimeShareLink() {
+      const slug = state.currentSlug;
+      if (!slug) {
+        showToast('Abre un anime para copiar su enlace directo');
+        return;
+      }
+      const shareUrl = buildAnimeShareUrl(slug, state.currentEpisodeNumber || 1);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast('Enlace del anime copiado al portapapeles');
+      } catch {
+        showToast(shareUrl);
+      }
+    }
+
     function hideAllMainTabs() {
       ['tab-home', 'tab-latest', 'tab-schedule', 'tab-explore', 'tab-search', 'tab-w2g', 'tab-social', 'watch-view'].forEach(id => {
         document.getElementById(id)?.classList.add('hidden');
       });
     }
 
-    async function openAnimeBySlug(slug, requestedEpisode = null, skipBroadcast = false, previewMeta = null) {
+    async function openAnimeBySlug(slug, requestedEpisode = null, skipBroadcast = false, previewMeta = null, historyMode = null) {
       if (!slug) {
         showToast('No se pudo identificar el slug del anime');
         return;
@@ -5704,6 +5757,7 @@
 
       hideAllMainTabs();
       document.getElementById('watch-view').classList.remove('hidden');
+      syncAnimeUrl(slug, requestedEpisode || 1, historyMode || (skipBroadcast ? 'replace' : 'push'));
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
       resetWatchViewBeforeLoad(slug, previewMeta);
@@ -6333,6 +6387,7 @@
       state.lastLoadedAnimeEpKey = animeEpKey;
       const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber) || isChangingAnimeOrEp;
       state.currentEpisodeNumber = episodeNumber;
+      syncAnimeUrl(state.currentSlug, episodeNumber, 'replace');
       if (!state.isApplyingRemoteSync && !state.pendingRemoteRoom) {
         state.roomSeconds = 0;
       }
@@ -6736,6 +6791,9 @@
       if (topTitleEl) topTitleEl.textContent = `${title} · Episodio ${ep}`;
       if (topBadgeEl) {
         topBadgeEl.textContent = 'BY.MONTA';
+      }
+      if (!document.getElementById('watch-view')?.classList.contains('hidden')) {
+        document.title = `${title} · Episodio ${ep} | BY_MONTA`;
       }
     }
 
@@ -8363,12 +8421,14 @@
 
       if (!opts.skipHash) {
         const url = new URL(window.location.href);
+        url.pathname = '/';
         url.searchParams.delete('slug');
         url.searchParams.delete('ep');
         if (!state.roomId) url.searchParams.delete('room');
         url.hash = target.hash;
         window.history.replaceState({}, '', url.toString());
       }
+      document.title = 'BY_MONTA — Catálogo de Anime en Español y Reproductor';
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -10394,8 +10454,9 @@
 
       const params = new URLSearchParams(window.location.search);
       const room = params.get('room');
-      const slug = params.get('slug');
-      const ep = parseInt(params.get('ep') || '1', 10);
+      const pathMatch = window.location.pathname.match(/^\/anime\/([^/?#]+)(?:\/(\d+))?/i);
+      const slug = params.get('slug') || (pathMatch?.[1] ? decodeURIComponent(pathMatch[1]) : '');
+      const ep = parseInt(params.get('ep') || pathMatch?.[2] || '1', 10);
 
       if (room) {
         state.isHost = false;
@@ -10423,9 +10484,21 @@
         }
       });
 
+      window.addEventListener('popstate', () => {
+        const p = new URLSearchParams(window.location.search);
+        const pm = window.location.pathname.match(/^\/anime\/([^/?#]+)(?:\/(\d+))?/i);
+        const nextSlug = p.get('slug') || (pm?.[1] ? decodeURIComponent(pm[1]) : '');
+        const nextEp = parseInt(p.get('ep') || pm?.[2] || '1', 10);
+        if (nextSlug) {
+          void openAnimeBySlug(nextSlug, Number.isFinite(nextEp) ? nextEp : 1, true, null, 'replace');
+        } else {
+          switchTab(resolveTabFromHash(), { skipHash: true });
+        }
+      });
+
       if (slug) {
         await Promise.all([
-          openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true),
+          openAnimeBySlug(slug, Number.isFinite(ep) ? ep : 1, true, null, 'replace'),
           loadNewReleasesSpotlight({ silent: hasSpotlightCache }),
           loadLatestEpisodes({ silent: hasLatestCache }),
           loadPopularSpotlightAndCatalog({ silent: hasPopularCache })
