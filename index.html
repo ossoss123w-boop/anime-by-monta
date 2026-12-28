@@ -6991,7 +6991,7 @@
       state.manualSubtitleChoice = false;
       closePlayerSettings();
       showToast(`Cambiando a servidor ${audioId === 'ar' ? 'Árabe (subs en el vídeo)' : getAudioLabel(audioId)}...`);
-      await loadEpisode(state.currentEpisodeNumber || 1, false, state.activeLoadId);
+      await loadEpisode(state.currentEpisodeNumber || 1, false, ++state.activeLoadId);
     }
 
     function switchQualityOption(qualityLabel, hlsLevelIdx = null) {

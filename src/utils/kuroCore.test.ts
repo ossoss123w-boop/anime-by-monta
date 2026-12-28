@@ -749,3 +749,12 @@ test('matchAnime4UpEpisodeLink matches exact Arabic/Latin episode numbers withou
   assert.equal(matchAnime4UpEpisodeLink(links, 70), '');
 });
 
+import { buildMetaSearchFallbacks } from '../shared/streamEngine';
+
+test('buildMetaSearchFallbacks normalizes Shippuuden and Movie numbers for AniList/Jikan', () => {
+  const fb = buildMetaSearchFallbacks('Naruto: Shippuuden Movie 6 - Road to Ninja');
+  assert.ok(fb.includes('Naruto Shippuden Road to Ninja'), `got: ${JSON.stringify(fb)}`);
+  assert.ok(fb.includes('Road to Ninja'), `got: ${JSON.stringify(fb)}`);
+  assert.deepEqual(buildMetaSearchFallbacks('Death Note'), []);
+});
+

@@ -336,11 +336,33 @@ function buildAliasVariants(titles, baseSlug) {
     slugAliases: [...slugSet].slice(0, 10)
   };
 }
+function buildMetaSearchFallbacks(rawTitle) {
+  const base = String(rawTitle || "").replace(/\s+/g, " ").trim();
+  if (!base) return [];
+  const out = [];
+  const push = (q) => {
+    const clean = q.replace(/[:–—]+/g, " ").replace(/\s*-\s*/g, " ").replace(/\s+/g, " ").trim();
+    if (clean.length >= 3 && clean.toLowerCase() !== base.toLowerCase() && !out.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      out.push(clean);
+    }
+  };
+  const normShippuden = base.replace(/\bshippuuden\b/gi, "Shippuden");
+  const withoutMovieNum = normShippuden.replace(/\b(?:movie|film|pel[ií]cula)\s*\d+\b/gi, "");
+  push(withoutMovieNum);
+  push(normShippuden);
+  const subParts = normShippuden.split(/\s*(?:-|–|—|:)\s*/).map((s) => s.trim()).filter(Boolean);
+  if (subParts.length > 1) {
+    const tail = subParts[subParts.length - 1];
+    if (tail.length >= 4 && !/^\d+$/.test(tail)) push(tail);
+  }
+  return out.slice(0, 3);
+}
+var anilistCooldownUntil = 0;
 async function resolveGlobalAnimeContext(slug, titleHint, malIdHint) {
   const cleanSlug = stripVariantSuffix(slug);
   const cleanTitle = String(titleHint || cleanSlug.replace(/-/g, " ")).replace(/\(?(sub\s*español|latino|castellano|español)\)?/gi, "").trim();
   const validHintMal = Number.isFinite(Number(malIdHint)) && Number(malIdHint) > 0 ? Math.floor(Number(malIdHint)) : null;
-  const cacheKey = `global-ctx:v2:${cleanSlug}:${cleanTitle.toLowerCase()}:${validHintMal || 0}`;
+  const cacheKey = `global-ctx:v3:${cleanSlug}:${cleanTitle.toLowerCase()}:${validHintMal || 0}`;
   const cached = getCached(cacheKey);
   if (cached && (cached.malId || !validHintMal)) return cached;
   const collectedTitles = [cleanTitle];
@@ -348,22 +370,91 @@ async function resolveGlobalAnimeContext(slug, titleHint, malIdHint) {
   let malId = validHintMal;
   let anilistId = null;
   const shortTitle = cleanTitle.split(/[:–—]| - /)[0]?.trim() || cleanTitle;
-  const [alResult] = await Promise.all([
-    fetchWithTimeout(
-      UPSTREAM.meta,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": BROWSER_UA },
-        body: JSON.stringify({
-          query: "query($s:String){Media(search:$s,type:ANIME){id idMal format title{romaji english native} synonyms}}",
-          variables: { s: cleanTitle || cleanSlug.replace(/-/g, " ") }
-        })
-      },
-      3500
-    ).then((r) => r.ok ? r.json() : null).catch(() => null)
-  ]);
-  const jikanResult = !alResult?.data?.Media ? await fetchJsonUpstream(`${UPSTREAM.jikan}/anime?q=${encodeURIComponent(shortTitle)}&limit=2`, {}, 1800).catch(() => null) : null;
-  const alMedia = alResult?.data?.Media;
+  let alRateLimited = Date.now() < anilistCooldownUntil;
+  const queryAniList = async (search) => {
+    if (Date.now() < anilistCooldownUntil) {
+      alRateLimited = true;
+      return null;
+    }
+    try {
+      const r = await fetchWithTimeout(
+        UPSTREAM.meta,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": BROWSER_UA },
+          body: JSON.stringify({
+            query: "query($s:String){Media(search:$s,type:ANIME){id idMal format title{romaji english native} synonyms}}",
+            variables: { s: search }
+          })
+        },
+        3200
+      );
+      if (r.status === 429) {
+        anilistCooldownUntil = Date.now() + 25e3;
+        alRateLimited = true;
+        return null;
+      }
+      if (!r.ok) return null;
+      const json = await r.json();
+      return json?.data?.Media || null;
+    } catch {
+      return null;
+    }
+  };
+  let alMedia = await queryAniList(cleanTitle || cleanSlug.replace(/-/g, " "));
+  const fallbackQueries = buildMetaSearchFallbacks(cleanTitle);
+  if (!alMedia && !alRateLimited && fallbackQueries.length) {
+    for (const fq of fallbackQueries.slice(0, 2)) {
+      alMedia = await queryAniList(fq);
+      if (alMedia || alRateLimited) break;
+    }
+  }
+  const resolveViaKitsu = async (queries) => {
+    for (const q of queries) {
+      if (!q) continue;
+      try {
+        const res = await fetchWithTimeout(
+          `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(q)}&include=mappings&page[limit]=3`,
+          { headers: { Accept: "application/vnd.api+json", "User-Agent": BROWSER_UA } },
+          3200
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        const first = json?.data?.[0];
+        if (!first) continue;
+        const attr = first.attributes;
+        if (attr?.canonicalTitle) collectedTitles.push(attr.canonicalTitle);
+        if (attr?.titles?.en) collectedTitles.push(attr.titles.en);
+        if (attr?.titles?.en_jp) collectedTitles.push(attr.titles.en_jp);
+        for (const ab of attr?.abbreviatedTitles || []) collectedTitles.push(ab);
+        const sub = String(attr?.subtype || "").toUpperCase();
+        if (format === "UNKNOWN" && (sub === "TV" || sub === "MOVIE" || sub === "OVA" || sub === "SPECIAL" || sub === "ONA")) {
+          format = sub;
+        }
+        for (const inc of json.included || []) {
+          if (inc?.type !== "mappings") continue;
+          const site = inc.attributes?.externalSite || "";
+          const extId = parseInt(String(inc.attributes?.externalId || ""), 10);
+          if (!Number.isFinite(extId) || extId <= 0) continue;
+          if (!malId && site === "myanimelist/anime") malId = extId;
+          if (!anilistId && site === "anilist/anime") anilistId = extId;
+        }
+        if ((!malId || !anilistId) && first.id) {
+          const arm = await fetchJsonUpstream(
+            `https://arm.haglund.dev/api/v2/ids?source=kitsu&id=${encodeURIComponent(first.id)}`,
+            {},
+            2200
+          ).catch(() => null);
+          if (!malId && arm?.myanimelist) malId = arm.myanimelist;
+          if (!anilistId && arm?.anilist) anilistId = arm.anilist;
+        }
+        if (malId || anilistId) return true;
+      } catch {
+        continue;
+      }
+    }
+    return false;
+  };
   if (alMedia) {
     if (alMedia.id) anilistId = alMedia.id;
     if (alMedia.idMal) malId = alMedia.idMal;
@@ -375,19 +466,26 @@ async function resolveGlobalAnimeContext(slug, titleHint, malIdHint) {
     for (const syn of alMedia.synonyms || []) {
       if (syn && !/[\u3040-\u30ff\u4e00-\u9faf\u0600-\u06ff]/.test(syn)) collectedTitles.push(syn);
     }
-  }
-  const jFirst = jikanResult?.data?.[0];
-  if (jFirst) {
-    if (!malId && jFirst.mal_id) malId = jFirst.mal_id;
-    if (format === "UNKNOWN" && jFirst.type) {
-      const jt = jFirst.type.toUpperCase();
-      if (jt === "MOVIE" || jt === "OVA" || jt === "SPECIAL" || jt === "ONA" || jt === "TV") {
-        format = jt;
+  } else {
+    const kitsuQueries = [...new Set([fallbackQueries[0] || "", cleanTitle, shortTitle].filter(Boolean))];
+    const kitsuMatched = await resolveViaKitsu(kitsuQueries);
+    if (!kitsuMatched) {
+      const jikanQuery = fallbackQueries[0] || shortTitle;
+      const jikanResult = await fetchJsonUpstream(`${UPSTREAM.jikan}/anime?q=${encodeURIComponent(jikanQuery)}&limit=2`, {}, 1800).catch(() => null);
+      const jFirst = jikanResult?.data?.[0];
+      if (jFirst) {
+        if (!malId && jFirst.mal_id) malId = jFirst.mal_id;
+        if (format === "UNKNOWN" && jFirst.type) {
+          const jt = jFirst.type.toUpperCase();
+          if (jt === "MOVIE" || jt === "OVA" || jt === "SPECIAL" || jt === "ONA" || jt === "TV") {
+            format = jt;
+          }
+        }
+        if (jFirst.title) collectedTitles.push(jFirst.title);
+        if (jFirst.title_english) collectedTitles.push(jFirst.title_english);
+        for (const syn of jFirst.title_synonyms || []) collectedTitles.push(syn);
       }
     }
-    if (jFirst.title) collectedTitles.push(jFirst.title);
-    if (jFirst.title_english) collectedTitles.push(jFirst.title_english);
-    for (const syn of jFirst.title_synonyms || []) collectedTitles.push(syn);
   }
   const { aliases, slugAliases } = buildAliasVariants(collectedTitles, cleanSlug);
   const ctx = {
@@ -989,7 +1087,7 @@ async function resolveEpisodeForAllTracks(params) {
   const epNum = Math.max(1, Math.floor(params.ep || 1));
   const ctx = await resolveGlobalAnimeContext(params.slug, params.title, params.malIdHint);
   const { cleanSlug, cleanTitle, aliases, slugAliases, format } = ctx;
-  const cacheKey = `resolve-v7:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
+  const cacheKey = `resolve-v8:${cleanSlug}:${ctx.malId || 0}:${epNum}:${params.requestedAudio === "ar" ? "ar" : "base"}`;
   const cached = !params.forceRefresh ? getCached(cacheKey) : null;
   let allTracks;
   let diagnostics;
@@ -1252,7 +1350,7 @@ async function resolveEpisodeForAllTracks(params) {
     let a4uS2Subs = [];
     const a4uS2Task = (async () => {
       const t0 = Date.now();
-      const s2 = await resolveAnime4UpS2Data(ctx.malId, epNum);
+      const s2 = await resolveAnime4UpS2Data(ctx.malId, epNum, Boolean(params.forceRefresh));
       if (s2?.hlsUrl) {
         a4uS2Subs = s2.subtitles;
         a4uS2Track = {
@@ -1296,7 +1394,7 @@ async function resolveEpisodeForAllTracks(params) {
     let megaPlayOutro = void 0;
     const megaPlayTask = (async () => {
       const t0 = Date.now();
-      const mp = await resolveMegaPlayData(ctx.malId, ctx.anilistId, epNum);
+      const mp = await resolveMegaPlayData(ctx.malId, ctx.anilistId, epNum, Boolean(params.forceRefresh));
       if (mp?.signedM3u8Url) {
         megaPlaySubs = mp.subtitles || [];
         megaPlayIntro = mp.intro ?? void 0;
@@ -1356,10 +1454,59 @@ async function resolveEpisodeForAllTracks(params) {
         });
       }
     })();
+    let vidTubeTrack = null;
+    let vidTubeSubs = [];
+    let vidTubeIntro = void 0;
+    let vidTubeOutro = void 0;
+    const vidTubeTask = (async () => {
+      const t0 = Date.now();
+      const vt = await resolveVidTubeData(ctx.malId, ctx.anilistId, epNum, Boolean(params.forceRefresh));
+      if (vt?.signedM3u8Url) {
+        vidTubeSubs = vt.subtitles || [];
+        vidTubeIntro = vt.intro ?? void 0;
+        vidTubeOutro = vt.outro ?? void 0;
+        vidTubeTrack = {
+          id: `vidtube-jp-${ctx.malId || ctx.anilistId}-${epNum}`,
+          audio: "jp-sub",
+          provider: "Original JP 1080p (Clean)",
+          quality: vt.quality || "1080p",
+          kind: "hls",
+          codecHint: "h264",
+          streamUrl: buildMediaProxyPath(vt.signedM3u8Url, vt.referer),
+          rawUrl: vt.signedM3u8Url,
+          referer: vt.referer,
+          isDirect: true,
+          cleanRaw: true,
+          embeddedSubtitles: vt.subtitles,
+          intro: vt.intro,
+          outro: vt.outro
+        };
+        recordDiag({
+          provider: "VidTube Clean JP",
+          audio: "jp-sub",
+          status: "ok",
+          latencyMs: Date.now() - t0,
+          candidateCount: 1,
+          directCount: 1,
+          detail: `HLS ${vt.quality} H.264/AAC limpio sin subt\xEDtulos pegados (${vt.subtitles.length} pistas)`
+        });
+      } else {
+        recordDiag({
+          provider: "VidTube Clean JP",
+          audio: "jp-sub",
+          status: "no_match",
+          latencyMs: Date.now() - t0,
+          candidateCount: 0,
+          directCount: 0,
+          detail: "Sin stream VidTube para este ID/episodio"
+        });
+      }
+    })();
     const skipSlowAr = params.requestedAudio !== "ar";
     const fastArTask = skipSlowAr ? Promise.resolve() : arTask;
     await Promise.all([
       a4uS2Task,
+      vidTubeTask,
       megaPlayTask,
       av1MainTask,
       av1DubTask(["-latino", "-audio-latino"], "es-lat", "AnimeAV1 Latino"),
@@ -1448,21 +1595,42 @@ async function resolveEpisodeForAllTracks(params) {
       cleanSubsMerged.push(s);
     };
     const mpTrackTyped = megaPlayTrack;
+    const vtTrackTyped = vidTubeTrack;
     const s2TrackTyped = a4uS2Track;
     for (const s of a4uS2Subs) pushMergedSub(s);
     for (const s of megaPlaySubs) pushMergedSub(s);
+    for (const s of vidTubeSubs) pushMergedSub(s);
+    const mergedIntro = megaPlayIntro || vidTubeIntro;
+    const mergedOutro = megaPlayOutro || vidTubeOutro;
     if (s2TrackTyped && cleanSubsMerged.length) {
       s2TrackTyped.embeddedSubtitles = cleanSubsMerged;
-      if (megaPlayIntro) s2TrackTyped.intro = megaPlayIntro;
-      if (megaPlayOutro) s2TrackTyped.outro = megaPlayOutro;
+      if (mergedIntro) s2TrackTyped.intro = mergedIntro;
+      if (mergedOutro) s2TrackTyped.outro = mergedOutro;
+    }
+    if (vtTrackTyped) {
+      if (cleanSubsMerged.length) vtTrackTyped.embeddedSubtitles = cleanSubsMerged;
+      if (mergedIntro && !vtTrackTyped.intro) vtTrackTyped.intro = mergedIntro;
+      if (mergedOutro && !vtTrackTyped.outro) vtTrackTyped.outro = mergedOutro;
     }
     if (mpTrackTyped && cleanSubsMerged.length) {
       mpTrackTyped.embeddedSubtitles = cleanSubsMerged;
     }
     const cleanHeads = [];
     if (s2TrackTyped) cleanHeads.push(s2TrackTyped);
+    if (vtTrackTyped) cleanHeads.push(vtTrackTyped);
     if (mpTrackTyped) cleanHeads.push(mpTrackTyped);
-    allTracks = [...cleanHeads, ...sortedBackups];
+    if (cleanHeads.length === 0 && params.requestedAudio === "ar" && !params.forceRefresh) {
+      const baseCached = getCached(
+        `resolve-v8:${cleanSlug}:${ctx.malId || 0}:${epNum}:base`
+      );
+      if (baseCached?.tracks?.length) {
+        for (const t of baseCached.tracks) {
+          if (t.cleanRaw && t.isDirect) cleanHeads.push(t);
+        }
+      }
+    }
+    const filteredBackups = cleanHeads.length > 0 ? sortedBackups.filter((t) => t.audio !== "jp-sub") : sortedBackups;
+    allTracks = [...cleanHeads, ...filteredBackups];
     for (const diag of diagnostics) {
       diag.directCount = allTracks.filter((t) => t.audio === diag.audio).length;
     }
@@ -1491,9 +1659,7 @@ async function resolveEpisodeForAllTracks(params) {
     ar: "\xC1rabe"
   };
   const audioOrder = ["jp-sub", "es-lat", "es-cast", "ar"];
-  const hasCleanArTrack = allTracks.some(
-    (t) => t.cleanRaw && (t.embeddedSubtitles || []).some((s) => s.srclang === "ar")
-  );
+  const hasCleanArTrack = allTracks.some((t) => Boolean(t.cleanRaw) && t.isDirect);
   const availableAudios = audioOrder.map((id) => {
     const matching = allTracks.filter((t) => t.audio === id && t.isDirect);
     const effectiveCount = id === "ar" && matching.length === 0 && hasCleanArTrack ? allTracks.filter((t) => t.cleanRaw).length : matching.length;
@@ -1575,10 +1741,10 @@ function parseAnime4UpS2ArabicVtts(html) {
     url
   }));
 }
-async function resolveAnime4UpS2Data(malId, epNum) {
+async function resolveAnime4UpS2Data(malId, epNum, forceRefresh = false) {
   if (!malId) return null;
   const cacheKey = `a4u-s2:v3:${malId}:${epNum}`;
-  const cached = getCached(cacheKey);
+  const cached = !forceRefresh ? getCached(cacheKey) : null;
   if (cached) return cached === "none" ? null : cached;
   const probeEndpoint = async (pageUrl) => {
     try {
@@ -1891,11 +2057,11 @@ function classifyMegaPlaySubtitle(label, fileUrl) {
   if (/german|_ger\b|\/ger-|\/deu-/.test(hay)) return { lang: "deu", srclang: "de", name: "Alem\xE1n" };
   return null;
 }
-async function resolveMegaPlayData(malId, anilistId, epNum) {
+async function resolveMegaPlayData(malId, anilistId, epNum, forceRefresh = false) {
   const idKey = malId ? `mal:${malId}` : anilistId ? `ani:${anilistId}` : "";
   if (!idKey) return null;
   const cacheKey = `mp-v1:${idKey}:${epNum}`;
-  const cached = getCached(cacheKey);
+  const cached = !forceRefresh ? getCached(cacheKey) : null;
   if (cached) {
     if (cached === "none") return null;
     const signedM3u8Url = await signMegaPlayCdnUrl(cached.rawM3u8Url, "sub");
@@ -1969,6 +2135,122 @@ async function resolveMegaPlayData(malId, anilistId, epNum) {
     }
   }
   setCached(cacheKey, "none", 5 * 60 * 1e3);
+  return null;
+}
+async function resolveVidTubeData(malId, anilistId, epNum, forceRefresh = false) {
+  const idKey = malId ? `mal:${malId}` : anilistId ? `ani:${anilistId}` : "";
+  if (!idKey) return null;
+  const cacheKey = `vidtube-v1:${idKey}:${epNum}`;
+  const cached = !forceRefresh ? getCached(cacheKey) : null;
+  if (cached) {
+    if (cached === "none") return null;
+    const signedM3u8Url = await signMegaPlayCdnUrl(cached.rawM3u8Url, "sub");
+    return { ...cached, signedM3u8Url };
+  }
+  const pageCandidates = [];
+  if (malId) pageCandidates.push(`https://vidtube.site/stream/mal/${malId}/${epNum}/sub`);
+  if (anilistId && anilistId !== malId) {
+    pageCandidates.push(`https://vidtube.site/stream/ani/${anilistId}/${epNum}/sub`);
+  } else if (anilistId && !malId) {
+    pageCandidates.push(`https://vidtube.site/stream/ani/${anilistId}/${epNum}/sub`);
+  } else if (malId) {
+    pageCandidates.push(`https://vidtube.site/stream/ani/${malId}/${epNum}/sub`);
+  }
+  let sawDataId = false;
+  let sawTransientFail = false;
+  let sawHttpMiss = false;
+  for (const pageUrl of pageCandidates) {
+    try {
+      const pageRes = await fetchWithTimeout(
+        pageUrl,
+        { headers: { "User-Agent": BROWSER_UA, Referer: "https://hianimez.org/" } },
+        5e3
+      );
+      if (!pageRes.ok) {
+        if (pageRes.status === 404) sawHttpMiss = true;
+        else sawTransientFail = true;
+        continue;
+      }
+      const html = await pageRes.text();
+      const dataId = html.match(/data-id="([^"]+)"/)?.[1];
+      if (!dataId) {
+        sawHttpMiss = true;
+        continue;
+      }
+      sawDataId = true;
+      const srcRes = await fetchWithTimeout(
+        `https://vidtube.site/stream/getSources?id=${encodeURIComponent(dataId)}`,
+        {
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Referer: pageUrl,
+            "X-Requested-With": "XMLHttpRequest",
+            Accept: "application/json"
+          }
+        },
+        4500
+      );
+      if (!srcRes.ok) {
+        sawTransientFail = true;
+        continue;
+      }
+      const json = await srcRes.json();
+      const decrypted = json.enc ? await decryptMegaPlayEnc(json.enc) : json.sources || null;
+      const rawM3u8Url = isSafeExternalUrl(decrypted?.file || "");
+      if (!rawM3u8Url) {
+        sawTransientFail = true;
+        continue;
+      }
+      const signedM3u8Url = await signMegaPlayCdnUrl(rawM3u8Url, "sub");
+      const chk = await fetchWithTimeout(
+        signedM3u8Url,
+        { headers: { "User-Agent": BROWSER_UA, Referer: "https://vidtube.site/" } },
+        5e3
+      ).catch(() => null);
+      if (!chk || !chk.ok) {
+        chk?.body?.cancel?.().catch(() => {
+        });
+        sawTransientFail = true;
+        continue;
+      }
+      const m3u8Text = await chk.text().catch(() => "");
+      if (!m3u8Text.includes("#EXTM3U")) {
+        sawTransientFail = true;
+        continue;
+      }
+      let quality = "1080p";
+      if (/1920x1080|1080p/i.test(m3u8Text)) quality = "1080p";
+      else if (/1280x720|720p/i.test(m3u8Text)) quality = "720p";
+      else quality = "Auto";
+      const subtitles = [];
+      const seenUrl = /* @__PURE__ */ new Set();
+      for (const tr of (json.tracks || []).filter((t) => t?.file && t.kind !== "thumbnails")) {
+        const safeSub = isSafeExternalUrl(tr.file || "");
+        if (!safeSub || seenUrl.has(safeSub) || /\.ass(\?|$)/i.test(safeSub)) continue;
+        const cls = classifyMegaPlaySubtitle(tr.label || "", safeSub);
+        if (!cls) continue;
+        seenUrl.add(safeSub);
+        subtitles.push({ lang: cls.lang, srclang: cls.srclang, label: cls.name, url: safeSub });
+      }
+      const result = {
+        rawM3u8Url,
+        signedM3u8Url,
+        referer: "https://vidtube.site/",
+        quality,
+        subtitles,
+        intro: json.intro && json.intro.end > json.intro.start ? json.intro : void 0,
+        outro: json.outro && json.outro.end > json.outro.start ? json.outro : void 0
+      };
+      setCached(cacheKey, result, 8 * 60 * 1e3);
+      return result;
+    } catch {
+      sawTransientFail = true;
+      continue;
+    }
+  }
+  if (!sawDataId && !sawTransientFail && sawHttpMiss) {
+    setCached(cacheKey, "none", 30 * 1e3);
+  }
   return null;
 }
 var SUB_LANG_CATALOG = {
@@ -2366,8 +2648,9 @@ async function handleApiRequest(request, url) {
         const v = upstream.headers.get(h);
         if (v) outHeaders.set(h, v);
       }
-      if (!ct || ct.includes("octet-stream") || ct === "binary/octet-stream" || ct.includes("trolltech.linguist")) {
-        if (ct.includes("trolltech.linguist") || /\.ts(\?|#|$)/i.test(targetUrl)) {
+      const isDisguisedSegment = /\/seg-\d+[^/]*\.(jpg|jpeg|png|webp|gif|html|htm|js|mjs|css|txt|ico)(\?|#|$)/i.test(targetUrl) || ct.includes("image/") || ct.includes("text/css") || ct.includes("javascript") || ct.includes("ecmascript");
+      if (!ct || ct.includes("octet-stream") || ct === "binary/octet-stream" || ct.includes("trolltech.linguist") || isDisguisedSegment) {
+        if (ct.includes("trolltech.linguist") || isDisguisedSegment || /\.ts(\?|#|$)/i.test(targetUrl)) {
           outHeaders.set("Content-Type", "video/mp2t");
         } else if (/\.mp4(\?|#|$)/i.test(targetUrl) || /\.m4s(\?|#|$)/i.test(targetUrl)) {
           outHeaders.set("Content-Type", "video/mp4");
@@ -2756,7 +3039,7 @@ async function handleApiRequest(request, url) {
     const rawOff = parseFloat(url.searchParams.get("off") || "0");
     const offsetSec = Number.isFinite(rawOff) ? Math.max(-120, Math.min(120, Math.round(rawOff * 10) / 10)) : 0;
     if (!rawUrl) return new Response("WEBVTT\n\n", { status: 400 });
-    const cacheKey = `vtt-v4:${rawUrl}:${targetLang || "orig"}:${offsetSec}`;
+    const cacheKey = `vtt-v5:${rawUrl}:${targetLang || "orig"}:${offsetSec}`;
     const cached = getCached(cacheKey);
     if (cached) {
       return new Response(cached, {
@@ -2781,6 +3064,7 @@ async function handleApiRequest(request, url) {
       if (Math.abs(offsetSec) >= 0.1) {
         vtt = shiftVttContent(vtt, offsetSec);
       }
+      let translatedChunks = 0;
       if (targetLang) {
         const blocks = vtt.replace(/^WEBVTT[^\n]*\n+/, "").split(/\n{2,}/);
         const parsedCues = [];
@@ -2800,7 +3084,7 @@ async function handleApiRequest(request, url) {
         if (parsedCues.length > 0) {
           const SEP = "\n\u2063\u2063\u2063\n";
           const SEP_RE = /\n?\s*\u2063{2,}\s*\n?/;
-          const MAX_CHARS = 2400;
+          const MAX_CHARS = 3500;
           const chunks = [];
           let curChunk = [];
           let curLen = 0;
@@ -2816,36 +3100,79 @@ async function handleApiRequest(request, url) {
           });
           if (curChunk.length) chunks.push(curChunk);
           const translatedTexts = parsedCues.map((c) => c.text);
-          await Promise.all(
-            chunks.slice(0, 10).map(async (chunk) => {
-              const joined = chunk.map((c) => c.text).join(SEP);
-              try {
-                const trRes = await fetchWithTimeout(
-                  `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t`,
-                  {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                      "User-Agent": BROWSER_UA
-                    },
-                    body: new URLSearchParams({ q: joined }).toString()
+          const workChunks = chunks.slice(0, 35);
+          const translateChunkText = async (joined) => {
+            try {
+              const trRes = await fetchWithTimeout(
+                `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "User-Agent": BROWSER_UA
                   },
-                  8e3
-                );
-                if (!trRes.ok) return;
+                  body: new URLSearchParams({ q: joined }).toString()
+                },
+                8e3
+              );
+              if (trRes.ok) {
                 const data = await trRes.json();
                 const full = Array.isArray(data?.[0]) ? data[0].map((seg) => Array.isArray(seg) ? String(seg[0] || "") : "").join("") : "";
+                if (full) return full;
+              }
+            } catch {
+            }
+            try {
+              const altRes = await fetchWithTimeout(
+                `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${targetLang}`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "User-Agent": BROWSER_UA
+                  },
+                  body: new URLSearchParams({ q: joined }).toString()
+                },
+                8e3
+              );
+              if (altRes.ok) {
+                const altData = await altRes.json();
+                if (Array.isArray(altData)) {
+                  const first = altData[0];
+                  if (typeof first === "string") return first;
+                  if (Array.isArray(first)) return String(first[0] || "");
+                }
+              }
+            } catch {
+            }
+            return "";
+          };
+          const CONCURRENCY = 3;
+          for (let i = 0; i < workChunks.length; i += CONCURRENCY) {
+            const batch = workChunks.slice(i, i + CONCURRENCY);
+            await Promise.all(
+              batch.map(async (chunk) => {
+                const joined = chunk.map((c) => c.text).join(SEP);
+                const full = await translateChunkText(joined);
+                if (!full) return;
                 const parts = full.split(SEP_RE);
                 if (parts.length === chunk.length) {
-                  chunk.forEach((c, i) => {
-                    const clean = parts[i].trim();
-                    if (clean) translatedTexts[c.idx] = clean;
+                  let chunkChanged = false;
+                  chunk.forEach((c, idxInChunk) => {
+                    const clean = parts[idxInChunk].trim();
+                    if (clean) {
+                      translatedTexts[c.idx] = clean;
+                      chunkChanged = true;
+                    }
                   });
+                  if (chunkChanged) translatedChunks += 1;
                 }
-              } catch {
-              }
-            })
-          );
+              })
+            );
+            if (i + CONCURRENCY < workChunks.length) {
+              await new Promise((r) => setTimeout(r, 50));
+            }
+          }
           const rebuilt = ["WEBVTT", ""];
           parsedCues.forEach((cue, idx) => {
             rebuilt.push(cue.timing);
@@ -2855,12 +3182,15 @@ async function handleApiRequest(request, url) {
           vtt = rebuilt.join("\n");
         }
       }
-      setCached(cacheKey, vtt, 30 * 60 * 1e3);
+      const shouldCache = !targetLang || translatedChunks > 0;
+      if (shouldCache) {
+        setCached(cacheKey, vtt, 30 * 60 * 1e3);
+      }
       return new Response(vtt, {
         status: 200,
         headers: {
           "Content-Type": "text/vtt; charset=utf-8",
-          "Cache-Control": "public, max-age=3600",
+          "Cache-Control": shouldCache ? "public, max-age=3600" : "no-store",
           "Access-Control-Allow-Origin": "*"
         }
       });
@@ -2889,6 +3219,10 @@ async function handleApiRequest(request, url) {
         },
         8e3
       );
+      if (upstream.status === 429) {
+        anilistCooldownUntil = Date.now() + 25e3;
+        return jsonResponse({ error: `AniList ${upstream.status}` }, upstream.status);
+      }
       if (!upstream.ok) return jsonResponse({ error: `AniList ${upstream.status}` }, upstream.status);
       const json = await upstream.json();
       return jsonResponse(setCached(cacheKey, json, 30 * 60 * 1e3));
