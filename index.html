@@ -3159,6 +3159,7 @@
       w2gUnsub: null,
       pendingRemoteRoom: null,
       pendingResumeSeconds: 0,
+      autoTokenRefreshAttempted: false,
       lastProgressSyncTs: 0,
       videoListenersBound: false,
       socialSearchResults: [],
@@ -6380,7 +6381,7 @@
       };
     }
 
-    async function loadEpisode(episodeNumber, skipBroadcast = false, expectedLoadId = null) {
+    async function loadEpisode(episodeNumber, skipBroadcast = false, expectedLoadId = null, forceRefresh = false) {
       const loadId = expectedLoadId != null ? expectedLoadId : ++state.activeLoadId;
       const animeEpKey = `${state.currentSlug || ''}:${episodeNumber}`;
       const isChangingAnimeOrEp = state.lastLoadedAnimeEpKey !== animeEpKey;
@@ -6388,6 +6389,9 @@
       const isChangingEp = Number(state.currentEpisodeNumber) !== Number(episodeNumber) || isChangingAnimeOrEp;
       state.currentEpisodeNumber = episodeNumber;
       syncAnimeUrl(state.currentSlug, episodeNumber, 'replace');
+      if (!forceRefresh) {
+        state.autoTokenRefreshAttempted = false;
+      }
       if (!state.isApplyingRemoteSync && !state.pendingRemoteRoom) {
         state.roomSeconds = 0;
       }
@@ -6446,8 +6450,9 @@
       try {
         let resData = null;
         const malIdHint = state.currentAnime?.malId || '';
+        const freshParam = forceRefresh ? '&fresh=1' : '';
         const resolveRes = await fetchBackendJson(
-          `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}${malIdHint ? `&malId=${encodeURIComponent(malIdHint)}` : ''}`,
+          `/api/episode/resolve?slug=${encodeURIComponent(state.currentSlug)}&ep=${encodeURIComponent(episodeNumber)}&title=${encodeURIComponent(titleHint)}&audio=${encodeURIComponent(reqAudio)}${malIdHint ? `&malId=${encodeURIComponent(malIdHint)}` : ''}${freshParam}`,
           22000
         );
         if (loadId !== state.activeLoadId) return;
@@ -6542,7 +6547,9 @@
         const savedMatch = getHistoryList().find(x => x.slug === state.currentSlug && Number(x.episode) === Number(episodeNumber));
         const initSec = state.pendingResumeSeconds || Number(savedMatch?.positionSeconds) || 0;
         saveHistory(initSec, Number(savedMatch?.durationSeconds) || 0);
-        searchOpenSubtitles(true);
+        if (!forceRefresh || !state.subtitleTracks.length) {
+          searchOpenSubtitles(true);
+        }
 
         if (nowAllowed && state.pendingRemoteRoom && state.pendingRemoteRoom.slug === state.currentSlug) {
           const rm = state.pendingRemoteRoom;
@@ -6819,6 +6826,12 @@
     function showDirectStreamUnavailable(msg) {
       destroyHls();
       const video = document.getElementById('native-video');
+      const stoppedAt = (video && Number.isFinite(video.currentTime) && video.currentTime > 3)
+        ? Math.floor(video.currentTime)
+        : 0;
+      if (stoppedAt > 3) {
+        state.pendingResumeSeconds = stoppedAt;
+      }
       if (video) {
         video.pause();
         video.removeAttribute('src');
@@ -6845,7 +6858,12 @@
         retryBtn.type = 'button';
         retryBtn.className = 'btn btn-sm btn-primary';
         retryBtn.textContent = 'Reintentar';
-        retryBtn.onclick = () => loadEpisode(state.currentEpisodeNumber || 1, true);
+        retryBtn.onclick = () => {
+          if (stoppedAt > 3 && !state.pendingResumeSeconds) {
+            state.pendingResumeSeconds = stoppedAt;
+          }
+          loadEpisode(state.currentEpisodeNumber || 1, true, null, true);
+        };
         actions.appendChild(retryBtn);
 
         const eps = Array.isArray(state.currentAnime?.episodes) ? state.currentAnime.episodes : [];
@@ -7927,6 +7945,12 @@
         if (playToken !== state.watchdogActiveToken) return;
         clearTimeout(state.overlayTimer);
         clearVideoWatchdog();
+        const playedAt = (video && Number.isFinite(video.currentTime) && video.currentTime > 3)
+          ? Math.floor(video.currentTime)
+          : 0;
+        if (playedAt > 3) {
+          state.pendingResumeSeconds = playedAt;
+        }
         if (!skipSameUrlProxyRetry && !triedProxy && !streamUrl.startsWith('blob:') && !streamUrl.startsWith('/api/') && !streamUrl.startsWith(CONFIG.proxyUrl || '___')) {
           playInNativeVideo(streamUrl, true, explicitKind);
           return;
@@ -7940,9 +7964,25 @@
             disableSubtitles(true);
           } else {
             state.lastRenderedSubKey = '';
-            syncHtmlSubtitleCue(video.currentTime || 0);
+            syncHtmlSubtitleCue(video.currentTime || state.pendingResumeSeconds || 0);
           }
           playActiveSource();
+          return;
+        }
+        const isTokenOrMidStreamFailure = state.pendingResumeSeconds > 5
+          || /expir|403|401|410|token/i.test(String(errMsg || ''));
+        if (isTokenOrMidStreamFailure && !state.autoTokenRefreshAttempted && state.currentSlug) {
+          state.autoTokenRefreshAttempted = true;
+          appendOwnerDiagnostic({
+            provider: 'Auto Refresh',
+            audio: state.selectedAudio,
+            status: 'refreshing',
+            latencyMs: 0,
+            candidateCount: state.sources.length,
+            directCount: 0,
+            detail: `Renovando enlace de stream caducado y reanudando en ${state.pendingResumeSeconds || 0}s`
+          });
+          loadEpisode(state.currentEpisodeNumber || 1, true, null, true);
           return;
         }
         showDirectStreamUnavailable(errMsg || 'No se pudo reproducir el stream directo de este episodio.');
@@ -8036,16 +8076,20 @@
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal) {
+            const httpCode = data.response?.code;
             appendOwnerDiagnostic({
               provider: 'HLS.js',
               audio: state.selectedAudio,
-              status: data.response?.code ? `http_${data.response.code}` : 'hls_fatal',
+              status: httpCode ? `http_${httpCode}` : 'hls_fatal',
               latencyMs: 0,
               candidateCount: 1,
               directCount: 0,
-              detail: `${data.type || 'fatal'}: ${data.details || 'error'}${data.response?.code ? ` (HTTP ${data.response.code})` : ''}`
+              detail: `${data.type || 'fatal'}: ${data.details || 'error'}${httpCode ? ` (HTTP ${httpCode})` : ''}`
             });
-            failOverToNextSource('No se pudo cargar este stream de vídeo en este momento.');
+            const hlsMsg = (httpCode === 403 || httpCode === 401 || httpCode === 410)
+              ? `El enlace temporal del stream expiró (HTTP ${httpCode}).`
+              : 'No se pudo cargar este stream de vídeo en este momento.';
+            failOverToNextSource(hlsMsg);
           }
         });
       } else {

@@ -1725,36 +1725,49 @@ export async function resolveEpisodeForAllTracks(params: {
       });
     })();
 
-    // 0A) Clean 1080p H.264/AAC Original Stream (Anime4Up-S2 — zero hardsubs, zero watermark, native synced AR VTT!)
-    let a4uS2Track: ResolvedTrack | null = null;
+    // 0A) Clean 1080p H.264/AAC Original Streams (Anime4Up-S2 & Anime4Up-S4 — zero hardsubs, zero watermark, native synced AR VTT!)
+    const a4uS2Tracks: ResolvedTrack[] = [];
     let a4uS2Subs: EmbeddedSubtitleTrack[] = [];
+    let a4uS2Intro: ResolvedTrack['intro'] = undefined;
+    let a4uS2Outro: ResolvedTrack['outro'] = undefined;
     const a4uS2Task = (async () => {
       const t0 = Date.now();
       const s2 = await resolveAnime4UpS2Data(ctx.malId, epNum, Boolean(params.forceRefresh));
-      if (s2?.hlsUrl) {
+      const variants = s2?.variants?.length
+        ? s2.variants
+        : s2?.hlsUrl
+          ? [{ serverKey: 'S2' as const, hlsUrl: s2.hlsUrl, referer: s2.referer, quality: s2.quality }]
+          : [];
+      if (variants.length > 0 && s2) {
         a4uS2Subs = s2.subtitles;
-        a4uS2Track = {
-          id: `a4u-s2-1080p-${ctx.malId}-${epNum}`,
-          audio: 'jp-sub',
-          provider: 'Original JP 1080p (Clean)',
-          quality: s2.quality || '1080p',
-          kind: 'hls',
-          codecHint: 'h264',
-          streamUrl: buildMediaProxyPath(s2.hlsUrl, s2.referer),
-          rawUrl: s2.hlsUrl,
-          referer: s2.referer,
-          isDirect: true,
-          cleanRaw: true,
-          embeddedSubtitles: s2.subtitles,
-        };
+        a4uS2Intro = s2.intro;
+        a4uS2Outro = s2.outro;
+        for (const v of variants) {
+          a4uS2Tracks.push({
+            id: `a4u-${v.serverKey.toLowerCase()}-1080p-${ctx.malId}-${epNum}`,
+            audio: 'jp-sub',
+            provider: `Original JP 1080p (Clean ${v.serverKey})`,
+            quality: v.quality || '1080p',
+            kind: 'hls',
+            codecHint: 'h264',
+            streamUrl: buildMediaProxyPath(v.hlsUrl, v.referer),
+            rawUrl: v.hlsUrl,
+            referer: v.referer,
+            isDirect: true,
+            cleanRaw: true,
+            embeddedSubtitles: s2.subtitles,
+            ...(s2.intro ? { intro: s2.intro } : {}),
+            ...(s2.outro ? { outro: s2.outro } : {}),
+          });
+        }
         recordDiag({
           provider: 'Original JP 1080p (Clean)',
           audio: 'jp-sub',
           status: 'ok',
           latencyMs: Date.now() - t0,
-          candidateCount: 1,
-          directCount: 1,
-          detail: `HLS 1080p H.264/AAC limpio · Subs AR nativos: ${s2.subtitles.length > 0 ? 'AR✓' : 'AR—'}`,
+          candidateCount: variants.length,
+          directCount: a4uS2Tracks.length,
+          detail: `HLS 1080p H.264/AAC limpio (${variants.map((v) => v.serverKey).join('+')}) · Subs AR nativos: ${s2.subtitles.length > 0 ? 'AR✓' : 'AR—'}`,
         });
       } else {
         recordDiag({
@@ -1764,7 +1777,7 @@ export async function resolveEpisodeForAllTracks(params: {
           latencyMs: Date.now() - t0,
           candidateCount: 0,
           directCount: 0,
-          detail: 'Sin stream S2 1080p para este ID/episodio',
+          detail: 'Sin stream S2/S4 1080p para este ID/episodio',
         });
       }
     })();
@@ -1998,16 +2011,15 @@ export async function resolveEpisodeForAllTracks(params: {
     };
     const mpTrackTyped = megaPlayTrack as ResolvedTrack | null;
     const vtTrackTyped = vidTubeTrack as ResolvedTrack | null;
-    const s2TrackTyped = a4uS2Track as ResolvedTrack | null;
     for (const s of a4uS2Subs) pushMergedSub(s);
     for (const s of megaPlaySubs) pushMergedSub(s);
     for (const s of vidTubeSubs) pushMergedSub(s);
-    const mergedIntro = megaPlayIntro || vidTubeIntro;
-    const mergedOutro = megaPlayOutro || vidTubeOutro;
-    if (s2TrackTyped && cleanSubsMerged.length) {
-      s2TrackTyped.embeddedSubtitles = cleanSubsMerged;
-      if (mergedIntro) s2TrackTyped.intro = mergedIntro;
-      if (mergedOutro) s2TrackTyped.outro = mergedOutro;
+    const mergedIntro = megaPlayIntro || vidTubeIntro || a4uS2Intro;
+    const mergedOutro = megaPlayOutro || vidTubeOutro || a4uS2Outro;
+    for (const s2Track of a4uS2Tracks) {
+      if (cleanSubsMerged.length) s2Track.embeddedSubtitles = cleanSubsMerged;
+      if (mergedIntro && !s2Track.intro) s2Track.intro = mergedIntro;
+      if (mergedOutro && !s2Track.outro) s2Track.outro = mergedOutro;
     }
     if (vtTrackTyped) {
       if (cleanSubsMerged.length) vtTrackTyped.embeddedSubtitles = cleanSubsMerged;
@@ -2018,7 +2030,7 @@ export async function resolveEpisodeForAllTracks(params: {
       mpTrackTyped.embeddedSubtitles = cleanSubsMerged;
     }
     const cleanHeads: ResolvedTrack[] = [];
-    if (s2TrackTyped) cleanHeads.push(s2TrackTyped);
+    if (a4uS2Tracks.length) cleanHeads.push(...a4uS2Tracks);
     if (vtTrackTyped) cleanHeads.push(vtTrackTyped);
     if (mpTrackTyped) cleanHeads.push(mpTrackTyped);
 
@@ -2060,7 +2072,8 @@ export async function resolveEpisodeForAllTracks(params: {
     }
 
     if (allTracks.length) {
-      setCached(cacheKey, { tracks: allTracks, diagnostics }, 10 * 60 * 1000);
+      const hasShortTokenTrack = allTracks.some((t) => /cdn\d*\.[a-z0-9.-]+\/\?token=/i.test(t.rawUrl));
+      setCached(cacheKey, { tracks: allTracks, diagnostics }, hasShortTokenTrack ? 90 * 1000 : 10 * 60 * 1000);
     }
   }
 
@@ -2148,11 +2161,21 @@ export async function resolveEpisodeForAllTracks(params: {
    EXTRACTOR 1080P LIMPIO + SUBTÍTULO ÁRABE NATIVO (ANIME4UP-S2)
    ============================================================================ */
 
+export interface Anime4UpS2Variant {
+  serverKey: 'S2' | 'S4';
+  hlsUrl: string;
+  referer: string;
+  quality: '1080p' | '720p' | 'Auto';
+}
+
 export interface Anime4UpS2Result {
   hlsUrl: string;
   referer: string;
   quality: '1080p' | '720p' | 'Auto';
   subtitles: EmbeddedSubtitleTrack[];
+  variants?: Anime4UpS2Variant[];
+  intro?: { start: number; end: number };
+  outro?: { start: number; end: number };
 }
 
 export function parseAnime4UpS2Stream(html: string): string {
@@ -2187,17 +2210,54 @@ export function parseAnime4UpS2ArabicVtts(html: string): EmbeddedSubtitleTrack[]
   }));
 }
 
+function parseAnime4UpSkipSegments(html: string): {
+  intro?: { start: number; end: number };
+  outro?: { start: number; end: number };
+} {
+  const m = String(html || '').match(/skipSegments\s*=\s*(\{[\s\S]{10,400}?\});/i);
+  if (!m?.[1]) return {};
+  try {
+    const parsed = JSON.parse(m[1]) as {
+      intro?: { start?: number; end?: number };
+      outro?: { start?: number; end?: number };
+    };
+    const out: { intro?: { start: number; end: number }; outro?: { start: number; end: number } } = {};
+    if (
+      parsed.intro &&
+      typeof parsed.intro.start === 'number' &&
+      typeof parsed.intro.end === 'number' &&
+      parsed.intro.end > parsed.intro.start
+    ) {
+      out.intro = { start: parsed.intro.start, end: parsed.intro.end };
+    }
+    if (
+      parsed.outro &&
+      typeof parsed.outro.start === 'number' &&
+      typeof parsed.outro.end === 'number' &&
+      parsed.outro.end > parsed.outro.start
+    ) {
+      out.outro = { start: parsed.outro.start, end: parsed.outro.end };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 async function resolveAnime4UpS2Data(
   malId: number | null | undefined,
   epNum: number,
   forceRefresh = false
 ): Promise<Anime4UpS2Result | null> {
   if (!malId) return null;
-  const cacheKey = `a4u-s2:v3:${malId}:${epNum}`;
+  const cacheKey = `a4u-s2:v4:${malId}:${epNum}`;
   const cached = !forceRefresh ? getCached<Anime4UpS2Result | 'none'>(cacheKey) : null;
   if (cached) return cached === 'none' ? null : cached;
 
-  const probeEndpoint = async (pageUrl: string): Promise<Anime4UpS2Result | null> => {
+  const probeEndpoint = async (
+    pageUrl: string,
+    serverKey: 'S2' | 'S4'
+  ): Promise<Anime4UpS2Result | null> => {
     try {
       const res = await fetchWithTimeout(
         pageUrl,
@@ -2207,7 +2267,7 @@ async function resolveAnime4UpS2Data(
             Referer: `${UPSTREAM.a4u}/`,
           },
         },
-        3800
+        4200
       );
       if (!res.ok) return null;
       const html = await res.text();
@@ -2218,7 +2278,7 @@ async function resolveAnime4UpS2Data(
       const mRes = await fetchWithTimeout(
         hlsUrl,
         { headers: { 'User-Agent': BROWSER_UA, Referer: `${UPSTREAM.a4uS2}/` } },
-        3200
+        3500
       );
       if (!mRes.ok) return null;
       const mTxt = await mRes.text();
@@ -2227,11 +2287,14 @@ async function resolveAnime4UpS2Data(
       else if (/1280x720|720p/i.test(mTxt)) quality = '720p';
       else quality = 'Auto';
 
+      const skip = parseAnime4UpSkipSegments(html);
       return {
         hlsUrl,
         referer: `${UPSTREAM.a4uS2}/`,
         quality,
         subtitles: parseAnime4UpS2ArabicVtts(html),
+        variants: [{ serverKey, hlsUrl, referer: `${UPSTREAM.a4uS2}/`, quality }],
+        ...skip,
       };
     } catch {
       return null;
@@ -2239,16 +2302,37 @@ async function resolveAnime4UpS2Data(
   };
 
   const [s2Res, s4Res] = await Promise.all([
-    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S2/mal/${malId}/${epNum}/sub/`),
-    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S4/mal/${malId}/${epNum}/sub/`),
+    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S2/mal/${malId}/${epNum}/sub/`, 'S2'),
+    probeEndpoint(`${UPSTREAM.a4uS2}/Anime4up-S4/mal/${malId}/${epNum}/sub/`, 'S4'),
   ]);
-  const winner = s2Res || s4Res;
-  if (winner) {
-    setCached(cacheKey, winner, 10 * 60 * 1000);
-    return winner;
+  const available = [s2Res, s4Res].filter((x): x is Anime4UpS2Result => Boolean(x));
+  if (available.length > 0) {
+    const primary = available[0];
+    const seenSub = new Set<string>();
+    const mergedSubs: EmbeddedSubtitleTrack[] = [];
+    for (const item of available) {
+      for (const s of item.subtitles || []) {
+        const k = `${s.srclang}:${s.url}`;
+        if (!s?.url || seenSub.has(k)) continue;
+        seenSub.add(k);
+        mergedSubs.push(s);
+      }
+    }
+    const mergedVariants: Anime4UpS2Variant[] = available.flatMap((item) => item.variants || []);
+    const combined: Anime4UpS2Result = {
+      hlsUrl: primary.hlsUrl,
+      referer: primary.referer,
+      quality: primary.quality,
+      subtitles: mergedSubs,
+      variants: mergedVariants,
+      intro: available.find((x) => x.intro)?.intro,
+      outro: available.find((x) => x.outro)?.outro,
+    };
+    setCached(cacheKey, combined, 45 * 1000);
+    return combined;
   }
 
-  setCached(cacheKey, 'none', 3 * 60 * 1000);
+  setCached(cacheKey, 'none', 2 * 60 * 1000);
   return null;
 }
 
@@ -3350,7 +3434,10 @@ export async function handleApiRequest(request: Request, url: URL): Promise<Resp
         : 'auto';
     const rawMalId = parseInt(url.searchParams.get('malId') || '', 10);
     const malIdHint = Number.isFinite(rawMalId) && rawMalId > 0 ? rawMalId : null;
-    const forceRefresh = url.searchParams.get('fresh') === '1' || url.searchParams.get('refresh') === '1';
+    const forceRefresh =
+      url.searchParams.get('fresh') === '1' ||
+      url.searchParams.get('refresh') === '1' ||
+      url.searchParams.get('force') === '1';
 
     if (!slug) return jsonResponse({ success: false, message: 'Slug requerido' }, 400);
     try {
